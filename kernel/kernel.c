@@ -142,6 +142,21 @@ void kernel_main(unsigned int magic, unsigned int addr) {
       kprintf("ATA Read Sector 0 signature: 0x%x 0x%x\n", buf[0], buf[1]);
     /* 新增：测试 EXT2 */
     ext2_init();
+
+#ifdef EXT2_TEST_FORMAT
+    /* 危险：每次启动格式化磁盘（10MB=20480扇区），仅供开发测试；编译加 -DEXT2_TEST_FORMAT 启用 */
+    ext2_format(20480);
+    ext2_init();
+
+    /* 测试创建文件 */
+    vga_printf("Creating file 'hello.txt'...\n");
+    ext2_create_file("hello.txt", "Hello VIKI-OS!");
+
+    /* 测试创建目录 */
+    vga_printf("Creating directory 'testdir'...\n");
+    ext2_create_dir("testdir");
+#endif
+
     ext2_list_root();
     }
     /* 最后一刻才开中断，让 Ring3 和调度器跑起来 */

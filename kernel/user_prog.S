@@ -243,7 +243,7 @@ s_ls:
     .asciz "ls"
 
 msg_help:
-    .ascii "commands:\n  help        - this\n  echo <text> - print text\n  exit        - halt\n"
+    .ascii "commands:\n  help        - this\n  echo <text> - print text\n  ls          - list files\n  exit        - halt\n"
 msg_help_end:
 
 msg_unknown:
