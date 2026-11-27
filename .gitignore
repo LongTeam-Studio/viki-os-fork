@@ -14,3 +14,4 @@ disk.img
 *.log
 *.bak
 run.sh
+iso64/
