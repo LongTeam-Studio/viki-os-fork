@@ -1,0 +1,29 @@
+#include <stdint.h>
+static inline void outb(uint16_t p, uint8_t v) {
+    __asm__ volatile ("outb %0, %1" : : "a"(v), "Nd"(p));
+}
+static inline uint8_t inb(uint16_t p) {
+    uint8_t r; __asm__ volatile ("inb %1, %0" : "=a"(r) : "Nd"(p)); return r;
+}
+static void serial_init(void) {
+    outb(0x3F8 + 1, 0x00);
+    outb(0x3F8 + 3, 0x80);
+    outb(0x3F8 + 0, 0x03);
+    outb(0x3F8 + 1, 0x00);
+    outb(0x3F8 + 3, 0x03);
+    outb(0x3F8 + 2, 0xC7);
+    outb(0x3F8 + 4, 0x0B);
+}
+static void serial_putc(char c) {
+    while ((inb(0x3F8 + 5) & 0x20) == 0) { }
+    outb(0x3F8, (uint8_t)c);
+}
+static void serial_puts(const char *s) {
+    while (*s) serial_putc(*s++);
+}
+void kernel64_main(void) {
+    serial_init();
+    serial_puts("LONG MODE OK\n");
+    serial_puts("VIKI-OS: x86_64 Phase 1 alive\n");
+    for (;;) __asm__ volatile ("hlt");
+}
