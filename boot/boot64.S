@@ -111,26 +111,9 @@ _start:
     mov %ax, %ss
     mov %ax, %fs
     mov %ax, %gs
-
-    /* 探针 P */
-    mov $0xE9, %dx
-    mov $'P', %al
-    out %al, %dx
-
     mov %cr0, %eax
     or  $0x80000001, %eax
     mov %eax, %cr0
-    push %eax
-    mov $0xE9, %dx
-    mov $'Z', %al
-    out %al, %dx
-    pop %eax
-
-    /* 探针 R */
-    mov $0xE9, %dx
-    mov $'R', %al
-    out %al, %dx
-
     /* 用 push+lret 做 32→64 远跳，避开手写 EA 编码的坑 */
 
 
@@ -148,9 +131,6 @@ no_long_mode:
 
 .code64
 long_mode_entry:
-    mov $0xE9, %dx
-    mov $'L', %al
-    out %al, %dx
     mov $0x10, %ax
     mov %ax, %ds
     mov %ax, %es
