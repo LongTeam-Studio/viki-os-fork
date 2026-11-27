@@ -20,20 +20,23 @@ void serial_puts(const char *s) {
 }
 
 extern void idt64_init(void);
+extern void pic_remap(void);
+extern void pic_unmask(uint8_t irq);
 
 void kernel64_main(void) {
     serial_init();
     serial_puts("LONG MODE OK\n");
-    serial_puts("VIKI-OS: x86_64 Phase 1 alive\n");
+    serial_puts("VIKI-OS: x86_64 Phase 2 alive\n");
 
     idt64_init();
     serial_puts("[IDT] installed\n");
 
-    serial_puts("[TEST] divide by zero...\n");
-    volatile int a = 1, b = 0;
-    volatile int c = a / b;
-    (void)c;
+    pic_remap();
+    serial_puts("[PIC] remapped to 0x20-0x2F\n");
 
-    serial_puts("[TEST] did not crash?!\n");
+    pic_unmask(1);
+    __asm__ volatile ("sti");
+    serial_puts("[PIC] keyboard IRQ1 enabled - type!\n");
+
     for (;;) __asm__ volatile ("hlt");
 }

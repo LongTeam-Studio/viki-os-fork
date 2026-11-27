@@ -17,8 +17,11 @@ typedef struct __attribute__((packed)) {
 
 static idt_entry_t idt[256];
 extern uint64_t isr_stub_table[];
+extern uint64_t irq_stub_table[];
 
 extern void serial_puts(const char *s);
+extern void pic_eoi(uint8_t irq);
+extern void keyboard_handler(void);
 
 static void put_hex(uint64_t v) {
     char buf[19]; buf[0]='0'; buf[1]='x';
@@ -57,6 +60,12 @@ void isr_dispatch(trapframe_t *t) {
     for (;;) __asm__ volatile ("hlt");
 }
 
+void irq_dispatch(trapframe_t *t) {
+    uint8_t irq = (uint8_t)(t->vector - 32);
+    if (irq == 1) keyboard_handler();
+    pic_eoi(irq);
+}
+
 static void idt_set(int vec, uint64_t handler) {
     idt[vec].offset_low  = handler & 0xFFFF;
     idt[vec].selector    = 0x08;
@@ -71,6 +80,9 @@ void idt64_init(void) {
     for (int i = 0; i < 22; i++) {
         if (i == 9 || i == 15) continue;
         idt_set(i, isr_stub_table[i]);
+    }
+    for (int i = 0; i < 16; i++) {
+        idt_set(0x20 + i, irq_stub_table[i]);
     }
     idtr_t idtr = { sizeof(idt) - 1, (uint64_t)idt };
     __asm__ volatile ("lidt %0" : : "m"(idtr));
