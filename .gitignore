@@ -15,3 +15,4 @@ disk.img
 *.bak
 run.sh
 iso64/
+iso64h/
