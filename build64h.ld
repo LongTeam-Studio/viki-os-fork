@@ -13,4 +13,11 @@ SECTIONS {
         *(.bss*) *(.lbss*) *(COMMON)
         _bss_end = .;
     }
+    /* 丢弃内核不需要的段，避免与 text 发生 file offset 重叠 */
+    /DISCARD/ : {
+        *(.debug*)
+        *(.comment)
+        *(.note*)
+        *(.eh_frame*)
+    }
 }

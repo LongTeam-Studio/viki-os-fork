@@ -15,6 +15,7 @@ extern void pic_remap(void);
 extern void pic_unmask(uint8_t irq);
 
 void kernel64_main(uint32_t magic, uint32_t info_addr) {
+    (void)info_addr; /* 暂时未使用 */
     serial_init();
     serial_puts("LONG MODE OK\n");
     serial_puts("VIKI-OS: x86_64 higher-half alive\n");

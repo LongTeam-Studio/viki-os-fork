@@ -330,10 +330,24 @@ static int vga_vprintf_internal(const char *format, va_list args) {
                 vga_putc('x');
                 count += 2;
                 /* x86-32 下指针是 32 位，按 unsigned int 转十六进制 */
-                itoa((int)(unsigned int)ptr, buffer, 16);
+                uint64_t addr = (uint64_t)ptr;
+                int i = 0;
+                char tmp[17];
+                if (addr == 0) {
+                    tmp[i++] = '0';
+                } else {
+                    while (addr) {
+                        int d = addr & 0xF;
+                        tmp[i++] = d < 10 ? '0' + d : 'a' + d - 10;
+                        addr >>= 4;
+                    }
+                }
+                /* 至少输出 16 位十六进制（64 位指针宽度） */
+                while (i < 16) tmp[i++] = '0';
+                for (int j = 0; j < i; j++) buffer[j] = tmp[i - 1 - j];
+                buffer[i] = 0;
                 int len = strlen(buffer);
-                /* 32 位系统下指针固定 8 位十六进制，不足左侧补零 */
-                while (len < 8) {
+                while (len < 16) {
                     vga_putc('0');
                     count++;
                     len++;

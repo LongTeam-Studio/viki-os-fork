@@ -1,0 +1,110 @@
+# VIKI操作系统 64位 longmode 构建脚本
+.RECIPEPREFIX = >
+
+# 编译器设置
+CC64 = clang --target=x86_64-elf
+AS64 = clang --target=x86_64-elf
+CC32 = clang --target=i386-elf
+AS32 = clang --target=i386-elf
+LD64 = ld.lld -m elf_x86_64
+LD32 = ld.lld -m elf_i386
+
+# 编译选项
+CFLAGS64 = -mcmodel=large -ffreestanding -fno-pic -mno-red-zone -mno-sse -fno-asynchronous-unwind-tables -Wall -Wextra -I./include
+ASFLAGS  = -I./include
+LDFLAGS64 = -s -T build64h.ld
+LDFLAGS32 = -T build32h.ld
+
+# 构建目录
+BUILD_DIR = build64
+ISO_DIR   = iso64h
+KERNEL_BIN64 = $(BUILD_DIR)/kernel64h.bin
+KERNEL32_ELF = $(BUILD_DIR)/kernel32h.elf
+ISO_FILE     = $(BUILD_DIR)/viki-os64h.iso
+
+# 自动检测 grub-mkrescue（Termux 需走 proot，Ubuntu CI 直接跑）
+GRUB_MKRESCUE := $(shell command -v grub-mkrescue 2>/dev/null)
+ifeq ($(GRUB_MKRESCUE),)
+ISO_CMD = proot-distro login ubuntu --bind ~/:/termux-home -- bash -c "cd /termux-home/viki-os-git && grub-mkrescue --directory=/usr/lib/grub/i386-pc -o $(ISO_FILE) $(ISO_DIR)"
+else
+ISO_CMD = grub-mkrescue -o $(ISO_FILE) $(ISO_DIR)
+endif
+
+# 64 位内核源文件（已 port 的）
+KERNEL_SRC64 = kernel/kernel64.c kernel/idt64.c kernel/pic.c kernel/keyboard.c kernel/port.c kernel/string.c kernel/vga.c kernel/pit.c kernel/ata.c kernel/ext2.c kernel/gdt.c kernel/tss.c
+
+KERNEL_OBJ64 = $(patsubst kernel/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRC64))
+
+# 64 位汇编
+ASM_SRC64 = boot/boot64h_entry.S boot/isr64.S boot/irq64.S boot/gdt_flush.S boot/tss_flush.S
+
+ASM_OBJ64 = $(patsubst boot/%.S,$(BUILD_DIR)/%.o,$(ASM_SRC64))
+
+# 32 位引导壳汇编
+BOOT32_SRC = boot/boot64h.S boot/kernel64_payload.S
+BOOT32_OBJ = $(patsubst boot/%.S,$(BUILD_DIR)/%.o,$(BOOT32_SRC))
+
+# 默认目标：构建 ISO
+all: iso
+
+# 建立目录
+$(BUILD_DIR):
+>mkdir -p $(BUILD_DIR)
+
+# 编译 64 位 C
+$(BUILD_DIR)/%.o: kernel/%.c | $(BUILD_DIR)
+>@echo "编译 64-bit C: $<"
+>$(CC64) $(CFLAGS64) -c $< -o $@
+
+# 编译 64 位汇编
+$(BUILD_DIR)/%.o: boot/%.S | $(BUILD_DIR)
+>@echo "编译 64-bit ASM: $<"
+>$(AS64) $(ASFLAGS) -c $< -o $@
+
+# 链接 64 位内核 ELF
+$(BUILD_DIR)/kernel64h.elf: $(KERNEL_OBJ64) $(ASM_OBJ64) build64h.ld | $(BUILD_DIR)
+>@echo "链接 64-bit 内核..."
+>$(LD64) $(LDFLAGS64) $(KERNEL_OBJ64) $(ASM_OBJ64) -o $@
+
+# 提取 raw binary
+$(KERNEL_BIN64): $(BUILD_DIR)/kernel64h.elf
+>@echo "提取 64-bit raw binary..."
+>objcopy -O binary $< $@
+
+# 编译 32 位汇编 (需依赖 64 位 raw 生成)
+$(BUILD_DIR)/kernel64_payload.o: boot/kernel64_payload.S $(KERNEL_BIN64) | $(BUILD_DIR)
+>@echo "编译 32-bit payload (incbin)..."
+>$(AS32) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/boot64h.o: boot/boot64h.S | $(BUILD_DIR)
+>@echo "编译 32-bit 引导..."
+>$(AS32) $(ASFLAGS) -c $< -o $@
+
+# 链接 32 位 wrapper ELF
+$(KERNEL32_ELF): $(BOOT32_OBJ) build32h.ld
+>@echo "链接 32-bit wrapper ELF..."
+>$(LD32) $(LDFLAGS32) $(BOOT32_OBJ) -o $@
+
+# 构建 ISO 目录
+$(ISO_DIR)/boot/grub/grub.cfg:
+>mkdir -p $(ISO_DIR)/boot/grub
+>printf 'set timeout=0\nset default=0\nmenuentry "viki-os longmode" {\n    multiboot2 /boot/kernel32h.elf\n    boot\n}\n' > $@
+
+# 生成 ISO
+iso: $(KERNEL32_ELF) $(ISO_DIR)/boot/grub/grub.cfg
+>@echo "创建 64位 ISO 镜像..."
+>cp $(KERNEL32_ELF) $(ISO_DIR)/boot/
+>$(ISO_CMD)
+
+# QEMU 运行
+run_qemu: iso
+>@echo "从 ISO 镜像在 QEMU (x86_64) 中启动..."
+>qemu-system-x86_64 -cdrom $(ISO_FILE) -m 256 -hda disk.img -serial stdio -display none -no-reboot -cpu max
+
+# 清理
+clean:
+>@echo "清理 64-bit 构建文件..."
+>rm -rf $(BUILD_DIR)
+>rm -rf $(ISO_DIR)
+
+.PHONY: all iso run_qemu clean
