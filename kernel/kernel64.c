@@ -1,3 +1,5 @@
+#include "../include/tss.h"
+#include "../include/gdt.h"
 #include "../include/ext2.h"
 #include "../include/ata.h"
 #include "../include/keyboard.h"
@@ -25,6 +27,10 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
     }
     buf[14] = '\n'; buf[15] = 0;
     serial_puts(buf);
+
+    gdt_init();
+    tss_init(0xC0220000); /* 暂时复用当前栈顶，后续进程接管后换成专用内核栈 */
+    serial_puts("[GDT/TSS] initialized\n");
 
     idt64_init();
     serial_puts("[IDT] installed\n");

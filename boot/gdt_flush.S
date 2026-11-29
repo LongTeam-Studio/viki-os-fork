@@ -1,17 +1,23 @@
-.globl gdt_flush
+.global gdt_flush
+.section .text
+.code64
 
 gdt_flush:
-    movl 4(%esp), %eax
-    lgdt (%eax)
+    /* %rdi 传参: struct gdt_ptr * */
+    lgdt (%rdi)
 
-    movw $0x10, %ax
-    movw %ax, %ds
-    movw %ax, %es
-    movw %ax, %fs
-    movw %ax, %gs
-    movw %ax, %ss
+    /* 重新加载数据段 */
+    mov $0x10, %ax
+    mov %ax, %ds
+    mov %ax, %es
+    mov %ax, %fs
+    mov %ax, %gs
+    mov %ax, %ss
 
-    ljmp $0x08, $reload_cs
-
-reload_cs:
+    /* 重新加载 CS (0x08) */
+    pushq $0x08
+    leaq 1f(%rip), %rax
+    pushq %rax
+    lretq
+1:
     ret
