@@ -21,7 +21,7 @@ extern uint64_t irq_stub_table[];
 
 extern void serial_puts(const char *s);
 extern void pic_eoi(uint8_t irq);
-extern void keyboard_handler(void);
+extern void keyboard_irq(void);
 
 static void put_hex(uint64_t v) {
     char buf[19]; buf[0]='0'; buf[1]='x';
@@ -65,7 +65,7 @@ extern void timer_handler(void);
 void irq_dispatch(trapframe_t *t) {
     uint8_t irq = (uint8_t)(t->vector - 32);
     if (irq == 0) timer_handler();
-    if (irq == 1) keyboard_handler();
+    if (irq == 1) keyboard_irq();
     pic_eoi(irq);
 }
 

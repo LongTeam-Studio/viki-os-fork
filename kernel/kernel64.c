@@ -1,3 +1,4 @@
+#include "../include/keyboard.h"
 #include "../include/pit.h"
 #include "../include/port.h"
 #include <stdint.h>
@@ -25,6 +26,7 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
 
     idt64_init();
     serial_puts("[IDT] installed\n");
+    keyboard_init();
     pic_remap();
     serial_puts("[PIC] remapped to 0x20-0x2F\n");
 
@@ -52,6 +54,10 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
             last_sec = now_sec;
             vga_printf("[PIT] %u sec, ticks=%u\n",
                        (unsigned)now_sec, (unsigned)timer_get_ticks());
+        }
+        int ch = keyboard_getchar();
+        if (ch >= 0) {
+            vga_printf("[KBD] '%c' (0x%x)\n", ch, (unsigned)ch);
         }
         __asm__ volatile ("hlt");
     }
