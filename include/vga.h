@@ -3,12 +3,8 @@
 
 #include "port.h"
 
-/* 手动定义va_list相关宏（简化版本） */
-typedef char* va_list;
-
-#define va_start(ap, last_arg) (ap = (va_list)((char*)&(last_arg) + sizeof(last_arg)))
-#define va_arg(ap, type) (*(type*)((ap += sizeof(type)) - sizeof(type)))
-#define va_end(ap) ((void)0)
+/* 64位下必须用编译器内置 va_list（SysV ABI 前6参数走寄存器） */
+#include <stdarg.h>
 
 /*
  * 定义VGA文本缓冲区的虚拟地址

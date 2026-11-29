@@ -1,20 +1,5 @@
+#include "../include/port.h"
 #include <stdint.h>
-static inline void outb(uint16_t p, uint8_t v) {
-    __asm__ volatile ("outb %0, %1" : : "a"(v), "Nd"(p));
-}
-static inline uint8_t inb(uint16_t p) {
-    uint8_t r; __asm__ volatile ("inb %1, %0" : "=a"(r) : "Nd"(p)); return r;
-}
-static void serial_init(void) {
-    outb(0x3F8 + 1, 0x00); outb(0x3F8 + 3, 0x80);
-    outb(0x3F8 + 0, 0x03); outb(0x3F8 + 1, 0x00);
-    outb(0x3F8 + 3, 0x03); outb(0x3F8 + 2, 0xC7);
-    outb(0x3F8 + 4, 0x0B);
-}
-static void serial_putc(char c) {
-    while ((inb(0x3F8 + 5) & 0x20) == 0) { }
-    outb(0x3F8, (uint8_t)c);
-}
 void serial_puts(const char *s) {
     while (*s) serial_putc(*s++);
 }
@@ -40,8 +25,19 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
     idt64_init();
     serial_puts("[IDT] installed\n");
     pic_remap();
+    serial_puts("[PIC] remapped to 0x20-0x2F\n");
     pic_unmask(1);
     __asm__ volatile ("sti");
     serial_puts("[PIC] keyboard enabled\n");
+
+    extern void vga_init(void);
+    extern void vga_puts(const char *s);
+    extern int vga_printf(const char *fmt, ...);
+
+    vga_init();
+    vga_puts("[VGA] text mode active\n");
+    vga_printf("[VGA] d=%d x=0x%x s=%s p=%p\n",
+               42, 0xdeadbeef, "hello", (void*)0xC0200000);
+
     for (;;) __asm__ volatile ("hlt");
 }
