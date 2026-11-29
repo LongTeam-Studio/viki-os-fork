@@ -60,8 +60,11 @@ void isr_dispatch(trapframe_t *t) {
     for (;;) __asm__ volatile ("hlt");
 }
 
+extern void timer_handler(void);
+
 void irq_dispatch(trapframe_t *t) {
     uint8_t irq = (uint8_t)(t->vector - 32);
+    if (irq == 0) timer_handler();
     if (irq == 1) keyboard_handler();
     pic_eoi(irq);
 }

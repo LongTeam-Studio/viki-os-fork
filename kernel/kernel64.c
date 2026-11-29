@@ -1,3 +1,4 @@
+#include "../include/pit.h"
 #include "../include/port.h"
 #include <stdint.h>
 void serial_puts(const char *s) {
@@ -26,9 +27,14 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
     serial_puts("[IDT] installed\n");
     pic_remap();
     serial_puts("[PIC] remapped to 0x20-0x2F\n");
+
+    pit_init(100);
+    serial_puts("[PIT] 100Hz timer started\n");
+
+    pic_unmask(0);
     pic_unmask(1);
     __asm__ volatile ("sti");
-    serial_puts("[PIC] keyboard enabled\n");
+    serial_puts("[PIC] IRQ0 (PIT) + IRQ1 (keyboard) enabled\n");
 
     extern void vga_init(void);
     extern void vga_puts(const char *s);
@@ -39,5 +45,14 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
     vga_printf("[VGA] d=%d x=0x%x s=%s p=%p\n",
                42, 0xdeadbeef, "hello", (void*)0xC0200000);
 
-    for (;;) __asm__ volatile ("hlt");
+    uint64_t last_sec = 0;
+    for (;;) {
+        uint64_t now_sec = timer_get_ticks() / 100;
+        if (now_sec != last_sec) {
+            last_sec = now_sec;
+            vga_printf("[PIT] %u sec, ticks=%u\n",
+                       (unsigned)now_sec, (unsigned)timer_get_ticks());
+        }
+        __asm__ volatile ("hlt");
+    }
 }
