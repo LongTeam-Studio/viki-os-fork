@@ -1,0 +1,44 @@
+name: build-longmode
+
+on:
+  push:
+    branches: [ 'longmode' ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang lld llvm make binutils \
+            xorriso mtools \
+            grub-pc-bin grub-common \
+            qemu-system-x86
+
+      - name: Build 64-bit kernel
+        run: make -f Makefile64 clean && make -f Makefile64
+
+      - name: Boot test in QEMU x86_64
+        run: |
+          timeout -s KILL 8 qemu-system-x86_64 -cdrom build64/viki-os64h.iso -m 256 \
+            -display none -serial file:serial.raw || true
+          echo "raw size: $(wc -c < serial.raw) bytes"
+          cat serial.raw
+          grep -q "LONG MODE OK" serial.raw
+          grep -q "\[EXT2\] mounted" serial.raw
+          grep -q "\[GDT/TSS\] initialized" serial.raw
+
+      - name: Upload serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serial-log-longmode
+          path: serial.raw
