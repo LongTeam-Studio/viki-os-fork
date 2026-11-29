@@ -1,14 +1,27 @@
-/* boot/boot64h_entry.S - 64 位入口，在 .kernel64 段开头（VMA 0xC0200000） */
+/* boot/boot64h_entry.S - 64 位入口 */
 .section .text.start, "ax"
 .code64
 .global _start_high
+
 _start_high:
-    /* eax = magic, ebx = info（32 位 lret 保留） */
-    movq $0xC0220000, %rsp    /* 64 位栈，在 .kernel64 段末尾 */
+    /* eax = magic, ebx = info，先保存到 callee-saved */
+    movl %eax, %r12d
+    movl %ebx, %r13d
+
+    movq $0xC0220000, %rsp
     xorq %rbp, %rbp
 
-    movl %eax, %edi           /* 第一个参数：magic */
-    movl %ebx, %esi           /* 第二个参数：info 物理地址 */
+    /* 清零 .bss（objcopy -O binary 不输出，QEMU 物理内存不保证为 0）
+     * 用 leaq RIP-relative 而非 movq $sym，避开 R_X86_64_32S 越界 */
+    leaq _bss_start(%rip), %rdi
+    leaq _bss_end(%rip), %rcx
+    subq %rdi, %rcx
+    shrq $3, %rcx
+    xorq %rax, %rax
+    rep stosq
+
+    movl %r12d, %edi
+    movl %r13d, %esi
     call kernel64_main
 
 _hang64:

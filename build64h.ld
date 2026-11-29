@@ -2,21 +2,15 @@ ENTRY(_start_high)
 SECTIONS {
     . = 0xC0200000;
     .text : {
-        *(.text.start)      /* _start_high 最先 */
+        *(.text.start)
         *(.text*)
-        *(.ltext*)          /* -mcmodel=large 代码 */
+        *(.ltext*)
     }
-    .rodata : {
-        *(.rodata*)
-        *(.lrodata*)
-    }
-    .data : {
-        *(.data*)
-        *(.ldata*)
-    }
-    .bss : {
-        *(.bss*)
-        *(.lbss*)
-        *(COMMON)
+    .rodata : { *(.rodata*) *(.lrodata*) }
+    .data   : { *(.data*) *(.ldata*) }
+    .bss    : {
+        _bss_start = .;
+        *(.bss*) *(.lbss*) *(COMMON)
+        _bss_end = .;
     }
 }
