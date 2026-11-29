@@ -31,8 +31,5 @@ void ext2_list_root(void);
 int ext2_create_file(const char *name, const char *content);
 int ext2_create_dir(const char *name);
 
-/* 新增接口 */
-int ext2_create_file(const char *name, const char *content);
-int ext2_create_dir(const char *name);
 
 #endif

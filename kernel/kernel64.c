@@ -1,3 +1,5 @@
+#include "../include/ext2.h"
+#include "../include/ata.h"
 #include "../include/keyboard.h"
 #include "../include/pit.h"
 #include "../include/port.h"
@@ -46,6 +48,22 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
     vga_puts("[VGA] text mode active\n");
     vga_printf("[VGA] d=%d x=0x%x s=%s p=%p\n",
                42, 0xdeadbeef, "hello", (void*)0xC0200000);
+
+    /* ATA + ext2 测试 */
+    ata_init();
+    if (ata_drive_present()) {
+        serial_puts("[ATA] drive present\n");
+        serial_puts("[EXT2] format 20480 sectors (DESTRUCTIVE)\n");
+        ext2_format(20480);
+        if (ext2_init() == 0) {
+            serial_puts("[EXT2] mounted\n");
+            ext2_list_root();
+        } else {
+            serial_puts("[EXT2] mount failed\n");
+        }
+    } else {
+        serial_puts("[ATA] no drive (use -hda disk.img)\n");
+    }
 
     uint64_t last_sec = 0;
     for (;;) {
