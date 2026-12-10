@@ -14,4 +14,5 @@ SECTIONS {
         *(.kernel64)
         . += 0x20000;
     }
+    _kernel_phys_end = 0x200000 + SIZEOF(.kernel64);
 }

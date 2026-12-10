@@ -14,8 +14,8 @@ extern void idt64_init(void);
 extern void pic_remap(void);
 extern void pic_unmask(uint8_t irq);
 
-void kernel64_main(uint32_t magic, uint32_t info_addr) {
-    (void)info_addr; /* 暂时未使用 */
+void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end) {
+    (void)info_addr; (void)kernel_phys_end; /* pmm 集成后启用 */
     serial_init();
     serial_puts("LONG MODE OK\n");
     serial_puts("VIKI-OS: x86_64 higher-half alive\n");
@@ -28,6 +28,7 @@ void kernel64_main(uint32_t magic, uint32_t info_addr) {
     }
     buf[14] = '\n'; buf[15] = 0;
     serial_puts(buf);
+
 
     gdt_init();
     tss_init(0xC0220000); /* 暂时复用当前栈顶，后续进程接管后换成专用内核栈 */

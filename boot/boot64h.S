@@ -98,6 +98,9 @@ _start:
     movl mb_info, %ebx
 
     /* 跳 64 位：push CS=0x08 + push 0xC0200000 + lret */
+    /* 通过 %ecx 把 _kernel_phys_end 传给 64 位入口 */
+    movl $_kernel_phys_end, %ecx
+
     pushl $0x08
     pushl $0xC0200000
     lretl

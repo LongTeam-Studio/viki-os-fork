@@ -7,6 +7,7 @@ _start_high:
     /* eax = magic, ebx = info，先保存到 callee-saved */
     movl %eax, %r12d
     movl %ebx, %r13d
+    movl %ecx, %r14d       /* kernel_phys_end，bss 清零会消耗 %rcx */
 
     movq $0xC0220000, %rsp
     xorq %rbp, %rbp
@@ -22,6 +23,7 @@ _start_high:
 
     movl %r12d, %edi
     movl %r13d, %esi
+    movl %r14d, %edx       /* 第三个参数：内核物理结束地址 */
     call kernel64_main
 
 _hang64:
