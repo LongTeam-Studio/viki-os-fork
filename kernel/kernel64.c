@@ -1,3 +1,4 @@
+#include "../include/mmu.h"
 #include "../include/pmm.h"
 #include "../include/tss.h"
 #include "../include/gdt.h"

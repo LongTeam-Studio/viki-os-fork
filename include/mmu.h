@@ -49,6 +49,7 @@ static inline uint64_t virt_to_phys_kernel(uint64_t vaddr) {
 uint64_t vmm_get_phys(uint64_t virt);
 
 /* 拆 PDPT[3] 的 1GB 大页为 512 个 2MB 页（MMU-3，暂未实现） */
+int  vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
 void vmm_split_kernel_1gb(void);
 
 #endif
