@@ -1,3 +1,4 @@
+#include "../include/kmalloc.h"
 #include "../include/mmu.h"
 #include "../include/pmm.h"
 #include "../include/tss.h"
@@ -33,7 +34,6 @@ void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end)
 
     pmm_init(info_addr, kernel_phys_end);
     serial_puts("[PMM] initialized\n");
-    pmm_dump_stats();
     pmm_dump_stats();
 
     gdt_init();

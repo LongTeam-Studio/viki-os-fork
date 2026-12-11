@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include "../include/kmalloc.h"
 #include "../include/pmm.h"
+#include "../include/mmu.h"
 #include "../include/vga.h"
 #include "../include/panic.h"
 
@@ -33,8 +34,9 @@ void *kmalloc(size_t size) {
 
     /* 如果太大，直接分配一页 */
     if (size > 2048) {
-        void *page = pmm_alloc_page();
-        if (!page) return 0;
+        uint64_t paddr = pmm_alloc_page();
+        if (!paddr) return 0;
+        void *page = (void *)phys_to_virt(paddr);
         kmalloc_header_t *hdr = (kmalloc_header_t *)page;
         hdr->magic = KMALLOC_MAGIC;
         hdr->cache_idx = BIG_OBJECT;
@@ -44,8 +46,9 @@ void *kmalloc(size_t size) {
 
     /* 如果没空闲块了，分配一页，切成两块挂上去 */
     if (!free_list) {
-        void *page = pmm_alloc_page();
-        if (!page) return 0;
+        uint64_t paddr = pmm_alloc_page();
+        if (!paddr) return 0;
+        void *page = (void *)phys_to_virt(paddr);
 
         /* 第一块：头部在第0字节，数据紧跟其后 */
         kmalloc_header_t *hdr1 = (kmalloc_header_t *)page;
@@ -87,7 +90,7 @@ void kfree(void *ptr) {
     }
 
     if (hdr->cache_idx == BIG_OBJECT) {
-        pmm_free_page(hdr);
+        pmm_free_page(virt_to_phys_kernel((uint64_t)hdr));
         return;
     }
 

@@ -31,7 +31,7 @@ ISO_CMD = grub-mkrescue -o $(ISO_FILE) $(ISO_DIR)
 endif
 
 # 64 位内核源文件（已 port 的）
-KERNEL_SRC64 = kernel/kernel64.c kernel/idt64.c kernel/pic.c kernel/keyboard.c kernel/port.c kernel/string.c kernel/vga.c kernel/pit.c kernel/ata.c kernel/ext2.c kernel/gdt.c kernel/tss.c kernel/pmm.c kernel/mmu.c
+KERNEL_SRC64 = kernel/kernel64.c kernel/idt64.c kernel/pic.c kernel/keyboard.c kernel/port.c kernel/string.c kernel/vga.c kernel/pit.c kernel/ata.c kernel/ext2.c kernel/gdt.c kernel/tss.c kernel/pmm.c kernel/mmu.c kernel/kmalloc.c kernel/panic.c
 
 KERNEL_OBJ64 = $(patsubst kernel/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRC64))
 
