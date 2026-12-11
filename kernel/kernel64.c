@@ -1,3 +1,4 @@
+#include "../include/pmm.h"
 #include "../include/tss.h"
 #include "../include/gdt.h"
 #include "../include/ext2.h"
@@ -15,8 +16,7 @@ extern void pic_remap(void);
 extern void pic_unmask(uint8_t irq);
 
 void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end) {
-    (void)info_addr; (void)kernel_phys_end; /* pmm 集成后启用 */
-    serial_init();
+        serial_init();
     serial_puts("LONG MODE OK\n");
     serial_puts("VIKI-OS: x86_64 higher-half alive\n");
     /* 打印 magic 确认参数传递正确 */
@@ -29,6 +29,11 @@ void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end)
     buf[14] = '\n'; buf[15] = 0;
     serial_puts(buf);
 
+
+    pmm_init(info_addr, kernel_phys_end);
+    serial_puts("[PMM] initialized\n");
+    pmm_dump_stats();
+    pmm_dump_stats();
 
     gdt_init();
     tss_init(0xC0220000); /* 暂时复用当前栈顶，后续进程接管后换成专用内核栈 */

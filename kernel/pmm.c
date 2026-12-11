@@ -18,14 +18,12 @@
  *      将平均复杂度从 O(N) 降到接近 O(1)。
  */
 
+#include <stdint.h>
 #include "../include/pmm.h"
 #include "../include/vga.h"
+extern int vga_printf(const char *fmt, ...);
 #include "../include/multiboot2.h"
 
-/* 本地类型定义，避免依赖标准库 */
-typedef unsigned char  uint8_t;
-typedef unsigned int   uint32_t;
-typedef unsigned long long uint64_t;
 
 /* 物理地址空间上限（x86-32 无 PAE 时为 4GB） */
 #define PMM_MAX_PHYS     (1ULL << 32)
@@ -47,13 +45,6 @@ static uint32_t kernel_end_frame = 0;
 /* 下一次分配时从该页帧开始扫描，减少重复遍历 */
 static uint32_t pmm_next_free = 0;
 
-/*
- * 链接脚本导出的内核物理结束地址符号。
- * 高半核设计中，_kernel_end 是虚拟地址（0xC01xxxxx），
- * _kernel_phys_end 是所有内核段（.boot + .text + .rodata + .data + .bss）
- * 在物理内存中的结束地址，PMM 据此保留内核占用的物理页。
- */
-extern char _kernel_phys_end[];
 
 /* ---------- 位图辅助函数 ---------- */
 
@@ -124,7 +115,7 @@ static struct multiboot_tag_mmap *pmm_find_mmap(unsigned int multiboot_info_addr
  *        - 按页边界裁剪；
  *        - 将范围内的页帧位图清 0，并统计可用页数。
  */
-void pmm_init(unsigned int multiboot_info_addr)
+void pmm_init(uint32_t multiboot_info_addr, uint32_t kernel_phys_end_param)
 {
     uint32_t i;
     uint64_t kernel_end;
@@ -139,7 +130,7 @@ void pmm_init(unsigned int multiboot_info_addr)
 
     /* 步骤 2：获取内核物理结束地址并计算页帧号（向上取整） */
     /* _kernel_phys_end 是链接脚本导出的符号，取地址后得到内核物理结束地址 */
-    kernel_end = (uint64_t)(uint32_t)(unsigned long)&_kernel_phys_end[0];
+    kernel_end = (uint64_t)kernel_phys_end_param;
     kernel_end_frame = (uint32_t)(kernel_end >> PMM_PAGE_SHIFT);
     if (kernel_end & (PMM_PAGE_SIZE - 1)) {
         kernel_end_frame++;
@@ -220,10 +211,10 @@ void pmm_init(unsigned int multiboot_info_addr)
  * 从 pmm_next_free 开始扫描位图，找到第一个空闲页帧后占用它，
  * 并返回对应的物理地址。若已无空闲页，返回 0。
  */
-void *pmm_alloc_page(void)
+uint64_t pmm_alloc_page(void)
 {
     uint32_t frame;
-    void *page;
+    uint64_t page;
 
     if (pmm_free == 0) {
         return 0;
@@ -236,7 +227,7 @@ void *pmm_alloc_page(void)
             pmm_free--;
             /* 记录下一个搜索起点，避免重复扫描已分配页 */
             pmm_next_free = frame + 1;
-            page = (void *)((uint32_t)frame << PMM_PAGE_SHIFT);
+            page = (uint64_t)frame << PMM_PAGE_SHIFT;
             return page;
         }
     }
@@ -247,7 +238,7 @@ void *pmm_alloc_page(void)
             pmm_bitmap_set(frame);
             pmm_free--;
             pmm_next_free = frame + 1;
-            page = (void *)((uint32_t)frame << PMM_PAGE_SHIFT);
+            page = (uint64_t)frame << PMM_PAGE_SHIFT;
             return page;
         }
     }
@@ -261,23 +252,20 @@ void *pmm_alloc_page(void)
  * 仅接受 4KiB 对齐、位于内核上方的物理地址；
  * 重复释放不会导致计数错误（通过 bit 判断）。
  */
-void pmm_free_page(void *page)
+void pmm_free_page(uint64_t page)
 {
-    uint32_t addr;
     uint32_t frame;
 
     if (page == 0) {
         return;
     }
 
-    addr = (uint32_t)page;
-
     /* 检查页对齐 */
-    if (addr & (PMM_PAGE_SIZE - 1)) {
+    if (page & (PMM_PAGE_SIZE - 1)) {
         return;
     }
 
-    frame = addr >> PMM_PAGE_SHIFT;
+    frame = (uint32_t)(page >> PMM_PAGE_SHIFT);
 
     /* 不能释放内核区域或超出位图范围的地址 */
     if (frame < kernel_end_frame || frame >= PMM_MAX_FRAMES) {
@@ -309,7 +297,7 @@ unsigned int pmm_free_pages(void)
 /* 打印物理内存统计，便于在 QEMU 中观察 */
 void pmm_dump_stats(void)
 {
-    kprintf("PMM stats: total=%u pages (%u KB), free=%u pages (%u KB)\n",
+    vga_printf("PMM stats: total=%u pages (%u KB), free=%u pages (%u KB)\n",
             pmm_total, pmm_total * 4,
             pmm_free, pmm_free * 4);
 }
