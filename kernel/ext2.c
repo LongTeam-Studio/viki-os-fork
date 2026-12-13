@@ -4,6 +4,9 @@
 
 static ext2_superblock_t superblock;
 static uint16_t block_buffer[2048];
+static uint32_t g_block_bitmap = 2;
+static uint32_t g_inode_bitmap = 3;
+static uint32_t g_inode_table = 4;
 
 static void mem_zero(void *dst, uint32_t n) {
     uint8_t *d = (uint8_t *)dst;
@@ -23,7 +26,7 @@ static void ext2_read_inode(uint32_t inode_num, ext2_inode_t *inode_out) {
     uint32_t is = get_inode_size();
     uint32_t inode_index = inode_num - 1;
     uint32_t inode_offset = inode_index * is;
-    uint32_t inode_block = 4 + (inode_offset / bs);
+    uint32_t inode_block = g_inode_table + (inode_offset / bs);
     uint32_t offset_in_block = inode_offset % bs;
     uint32_t i;
     uint8_t *ptr;
@@ -40,7 +43,7 @@ static void ext2_write_inode(uint32_t inode_num, ext2_inode_t *inode) {
     uint32_t is = get_inode_size();
     uint32_t inode_index = inode_num - 1;
     uint32_t inode_offset = inode_index * is;
-    uint32_t inode_block = 4 + (inode_offset / bs);
+    uint32_t inode_block = g_inode_table + (inode_offset / bs);
     uint32_t offset_in_block = inode_offset % bs;
     uint32_t i;
     uint8_t *ptr;
@@ -58,13 +61,13 @@ static uint32_t ext2_alloc_block(void) {
     uint32_t i;
     uint8_t *bm = (uint8_t *)block_buffer;
 
-    ata_read_sectors(2 * (bs / 512), bs / 512, block_buffer);
+    ata_read_sectors(g_block_bitmap * (bs / 512), bs / 512, block_buffer);
     for (i = 13; i < superblock.s_blocks_count; i++) {
         uint32_t byte_i = i / 8;
         uint32_t bit_i = i % 8;
         if (!(bm[byte_i] & (1u << bit_i))) {
             bm[byte_i] |= (1u << bit_i);
-            ata_write_sectors(2 * (bs / 512), bs / 512, block_buffer);
+            ata_write_sectors(g_block_bitmap * (bs / 512), bs / 512, block_buffer);
             return i;
         }
     }
@@ -76,13 +79,13 @@ static uint32_t ext2_alloc_inode(void) {
     uint32_t i;
     uint8_t *bm = (uint8_t *)block_buffer;
 
-    ata_read_sectors(3 * (bs / 512), bs / 512, block_buffer);
+    ata_read_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
     for (i = 11; i < superblock.s_inodes_count; i++) {
         uint32_t byte_i = i / 8;
         uint32_t bit_i = i % 8;
         if (!(bm[byte_i] & (1u << bit_i))) {
             bm[byte_i] |= (1u << bit_i);
-            ata_write_sectors(3 * (bs / 512), bs / 512, block_buffer);
+            ata_write_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
             return i;
         }
     }
@@ -124,11 +127,11 @@ int ext2_format(uint32_t total_sectors) {
     for (i = 0; i <= 12; i++) {
         block_buffer[i / 8] |= (1u << (i % 8));
     }
-    ata_write_sectors(2 * (bs / 512), bs / 512, block_buffer);
+    ata_write_sectors(g_block_bitmap * (bs / 512), bs / 512, block_buffer);
 
     mem_zero(block_buffer, bs);
     ((uint8_t *)block_buffer)[0] = 0x03;
-    ata_write_sectors(3 * (bs / 512), bs / 512, block_buffer);
+    ata_write_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
 
     mem_zero(block_buffer, bs);
     root = (ext2_inode_t *)((uint8_t *)block_buffer + 128);
@@ -165,6 +168,14 @@ int ext2_init(void) {
     sb = (ext2_superblock_t *)block_buffer;
     if (sb->s_magic == 0xEF53) {
         superblock = *sb;
+        {
+            uint32_t bs2 = 1024u << sb->s_log_block_size;
+            ata_read_sectors((sb->s_first_data_block + 1) * (bs2 / 512), 1, block_buffer);
+            g_block_bitmap = ((uint32_t *)block_buffer)[0];
+            g_inode_bitmap = ((uint32_t *)block_buffer)[1];
+            g_inode_table  = ((uint32_t *)block_buffer)[2];
+            vga_printf("EXT2: gdt(block_bm=%u inode_bm=%u inode_tbl=%u)\n", g_block_bitmap, g_inode_bitmap, g_inode_table);
+        }
         vga_printf("EXT2: Filesystem detected!\n");
         return 0;
     }
