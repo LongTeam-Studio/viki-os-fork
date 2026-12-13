@@ -28,11 +28,11 @@ typedef struct {
 int ext2_format(uint32_t total_sectors);
 int ext2_init(void);
 void ext2_list_root(void);
-int ext2_create_file(const char *name, const char *content);
-int ext2_create_dir(const char *name);
 
 /* 新增接口 */
 int ext2_create_file(const char *name, const char *content);
 int ext2_create_dir(const char *name);
+uint32_t ext2_get_inode_by_name(const char *name);
+void ext2_cat(uint32_t inode_num);
 
 #endif
