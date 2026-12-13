@@ -34,5 +34,6 @@ int ext2_create_file(const char *name, const char *content);
 int ext2_create_dir(const char *name);
 uint32_t ext2_get_inode_by_name(const char *name);
 void ext2_cat(uint32_t inode_num);
+int ext2_read_file(uint32_t inode_num, uint8_t *out_buf, uint32_t max_size);
 
 #endif

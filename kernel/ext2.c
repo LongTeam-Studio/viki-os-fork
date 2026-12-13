@@ -429,3 +429,36 @@ void ext2_cat(uint32_t inode_num) {
     }
     vga_printf("\n");
 }
+/* 读文件到缓冲区，返回实际读出的字节数，-1 表示错误
+ * 只支持前 12 个直接块（最多 12*block_size = 48KB），暂时够用 */
+int ext2_read_file(uint32_t inode_num, uint8_t *out_buf, uint32_t max_size) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t inode;
+    uint32_t to_read, offset, chunk, i, j;
+
+    if (inode_num == 0 || out_buf == 0) return -1;
+
+    ext2_read_inode(inode_num, &inode);
+
+    if ((inode.i_mode & 0xF000) == 0x4000) return -1;  /* 目录 */
+    if (inode.i_size == 0) return 0;
+
+    to_read = inode.i_size;
+    if (to_read > max_size) to_read = max_size;
+
+    for (i = 0; i < 12; i++) {
+        uint32_t blk = inode.i_block[i];
+        if (blk == 0) break;
+        offset = i * bs;
+        if (offset >= to_read) break;
+        chunk = to_read - offset;
+        if (chunk > bs) chunk = bs;
+
+        ata_read_sectors(blk * (bs / 512), bs / 512, block_buffer);
+        for (j = 0; j < chunk; j++) {
+            out_buf[offset + j] = ((uint8_t *)block_buffer)[j];
+        }
+    }
+
+    return (int)to_read;
+}

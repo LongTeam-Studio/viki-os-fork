@@ -158,6 +158,19 @@ void kernel_main(unsigned int magic, unsigned int addr) {
 #endif
 
     ext2_list_root();
+    /* 前置 A 测试：读 hello.txt 内容 */
+    {
+        uint8_t readbuf[64];
+        int rlen = ext2_read_file(ext2_get_inode_by_name("hello.txt"), readbuf, 64);
+        if (rlen > 0) {
+            int ri;
+            kprintf("Read %d bytes: ", rlen);
+            for (ri = 0; ri < rlen; ri++) vga_putc(readbuf[ri]);
+            kprintf("\n");
+        } else {
+            kprintf("Read failed: %d\n", rlen);
+        }
+    }
     }
     /* 最后一刻才开中断，让 Ring3 和调度器跑起来 */
     __asm__ volatile ("sti");
