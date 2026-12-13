@@ -1,3 +1,4 @@
+#include "../include/process.h"
 #include "../include/kmalloc.h"
 #include "../include/mmu.h"
 #include "../include/pmm.h"
@@ -17,6 +18,22 @@ extern void idt64_init(void);
 extern void pic_remap(void);
 extern void pic_unmask(uint8_t irq);
 
+/* ---- 调度测试线程 ---- */
+static void thread_a(void) {
+    for (;;) {
+        serial_puts("A");
+        for (volatile int i = 0; i < 5000000; i++);
+    }
+}
+
+static void thread_b(void) {
+    for (;;) {
+        serial_puts("B");
+        for (volatile int i = 0; i < 5000000; i++);
+    }
+}
+
+/* ---- iretq 最小测试 ---- */
 void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end) {
         serial_init();
     serial_puts("LONG MODE OK\n");
@@ -32,9 +49,18 @@ void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end)
     serial_puts(buf);
 
 
+    /* _kernel_phys_end 来自 build32h.ld，只覆盖 .kernel64（不含 .bss）。
+     * 64 位 BSS 物理地址在 0xC0227xxx → 0x227xxx，高于 0x224148，
+     * 必须用 _bss_end 的物理地址才是真实上界，否则 PMM 会分配 BSS 页。 */
+    {
+        extern char _bss_end[];
+        uint64_t bss_phys = virt_to_phys_kernel((uint64_t)_bss_end);
+        if (bss_phys > kernel_phys_end) kernel_phys_end = (uint32_t)bss_phys;
+    }
     pmm_init(info_addr, kernel_phys_end);
     serial_puts("[PMM] initialized\n");
     pmm_dump_stats();
+
 
     gdt_init();
     tss_init(0xC0220000); /* 暂时复用当前栈顶，后续进程接管后换成专用内核栈 */
@@ -51,6 +77,15 @@ void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end)
 
     pic_unmask(0);
     pic_unmask(1);
+    /* 启用 CR4.OSFXSR (bit 9) + OSXMMEXCPT (bit 10)。
+     * Linux 内核 boot 早期必设这两位，属于 x86-64 标准初始化，
+     * 与 QEMU TCG 的 IRETQ 行为兼容。 */
+    __asm__ volatile (
+        "movq %%cr4, %%rax\n"
+        "orq $0x600, %%rax\n"
+        "movq %%rax, %%cr4\n"
+        ::: "rax"
+    );
     __asm__ volatile ("sti");
     serial_puts("[PIC] IRQ0 (PIT) + IRQ1 (keyboard) enabled\n");
 
@@ -78,6 +113,12 @@ void kernel64_main(uint32_t magic, uint32_t info_addr, uint32_t kernel_phys_end)
     } else {
         serial_puts("[ATA] no drive (use -hda disk.img)\n");
     }
+
+    /* SCHEDULER: 所有初始化完成（含 sti），创建线程进入调度 */
+    process_init();
+    process_create("A", thread_a);
+    process_create("B", thread_b);
+    serial_puts("[SCHED] created threads A and B\n");
 
     uint64_t last_sec = 0;
     for (;;) {

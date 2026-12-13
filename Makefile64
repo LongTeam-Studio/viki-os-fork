@@ -12,7 +12,7 @@ LD32 = ld.lld -m elf_i386
 # 编译选项
 CFLAGS64 = -mcmodel=large -ffreestanding -fno-pic -mno-red-zone -mno-sse -fno-asynchronous-unwind-tables -Wall -Wextra -I./include
 ASFLAGS  = -I./include
-LDFLAGS64 = -s -T build64h.ld
+LDFLAGS64 = -T build64h.ld
 LDFLAGS32 = -T build32h.ld
 
 # 构建目录
@@ -31,12 +31,12 @@ ISO_CMD = grub-mkrescue -o $(ISO_FILE) $(ISO_DIR)
 endif
 
 # 64 位内核源文件（已 port 的）
-KERNEL_SRC64 = kernel/kernel64.c kernel/idt64.c kernel/pic.c kernel/keyboard.c kernel/port.c kernel/string.c kernel/vga.c kernel/pit.c kernel/ata.c kernel/ext2.c kernel/gdt.c kernel/tss.c kernel/pmm.c kernel/mmu.c kernel/kmalloc.c kernel/panic.c
+KERNEL_SRC64 = kernel/kernel64.c kernel/idt64.c kernel/pic.c kernel/keyboard.c kernel/port.c kernel/string.c kernel/vga.c kernel/pit.c kernel/ata.c kernel/ext2.c kernel/gdt.c kernel/tss.c kernel/pmm.c kernel/mmu.c kernel/kmalloc.c kernel/panic.c kernel/process.c
 
 KERNEL_OBJ64 = $(patsubst kernel/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRC64))
 
 # 64 位汇编
-ASM_SRC64 = boot/boot64h_entry.S boot/isr64.S boot/irq64.S boot/gdt_flush.S boot/tss_flush.S
+ASM_SRC64 = boot/boot64h_entry.S boot/isr64.S boot/irq64.S boot/gdt_flush.S boot/tss_flush.S boot/sanity64.S
 
 ASM_OBJ64 = $(patsubst boot/%.S,$(BUILD_DIR)/%.o,$(ASM_SRC64))
 

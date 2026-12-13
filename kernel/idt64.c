@@ -51,7 +51,6 @@ void isr_dispatch(trapframe_t *t) {
     serial_puts(exc_name[t->vector]);
     serial_puts(" err=");   put_hex(t->error_code);
     serial_puts(" rip=");   put_hex(t->rip);
-    serial_puts("\n");
     if (t->vector == 14) {
         uint64_t cr2;
         __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
@@ -62,11 +61,14 @@ void isr_dispatch(trapframe_t *t) {
 
 extern void timer_handler(void);
 
+extern void schedule(void);
+
 void irq_dispatch(trapframe_t *t) {
     uint8_t irq = (uint8_t)(t->vector - 32);
     if (irq == 0) timer_handler();
     if (irq == 1) keyboard_irq();
     pic_eoi(irq);
+    if (irq == 0) schedule();   /* PIT 后调度 */
 }
 
 static void idt_set(int vec, uint64_t handler) {

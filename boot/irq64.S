@@ -5,7 +5,6 @@ irq\num:
     jmp irq_common
 .endm
 
-.section .text
 IRQ 0,  32
 IRQ 1,  33
 IRQ 2,  34
@@ -40,9 +39,21 @@ irq_common:
     pushq %r14
     pushq %r15
 
+    /* 保存当前 rsp 到 current_process->rsp（offset 8） */
+    movq current_process(%rip), %rax
+    testq %rax, %rax
+    jz 1f
+    movq %rsp, 8(%rax)
+1:
     movq %rsp, %rdi
     call irq_dispatch
 
+    /* 从 current_process->rsp 载入（schedule 可能已切换进程） */
+    movq current_process(%rip), %rax
+    testq %rax, %rax
+    jz 2f
+    movq 8(%rax), %rsp
+2:
     popq %r15
     popq %r14
     popq %r13
@@ -59,7 +70,11 @@ irq_common:
     popq %rbx
     popq %rax
     addq $16, %rsp
-    iretq
+    /* 清 RFLAGS.bit16 (RF)：QEMU TCG 在 sti 后立即注入中断时会置 RF，
+     * IRETQ 弹 RF=1 的 RFLAGS 抛 #GP(0)。真机无此问题但清掉无害。
+     * 只清 RF，保留原始 RFLAGS 其他位（IF/DF 等）。 */
+    andq $-65537, 16(%rsp)
+    .byte 0x48, 0xcf
 
 .section .rodata
 .global irq_stub_table

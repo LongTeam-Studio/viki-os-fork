@@ -9,7 +9,7 @@ _start_high:
     movl %ebx, %r13d
     movl %ecx, %r14d       /* kernel_phys_end，bss 清零会消耗 %rcx */
 
-    movq $0xC0220000, %rsp
+    movq $0xC0400000, %rsp   /* 物理 0x400000，在 .bss_end(0xC0227808) 之上，PDPT[3] 1GB 映射区内 */
     xorq %rbp, %rbp
 
     /* 清零 .bss（objcopy -O binary 不输出，QEMU 物理内存不保证为 0）

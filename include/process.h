@@ -1,4 +1,3 @@
-// include/process.h
 #ifndef PROCESS_H
 #define PROCESS_H
 
@@ -9,22 +8,20 @@
 #define TASK_BLOCKED 2
 #define TASK_ZOMBIE  3
 
+/* rsp 必须在 offset 8：irq64.S 硬编码了这个偏移 */
 typedef struct process {
-    uint32_t pid;                // 进程ID
-    uint32_t state;              // 进程状态
-    uint32_t esp;                // 保存的栈指针 (上下文切换的关键)
-    uint32_t cr3;                // 页目录物理地址
-    struct process *next;        // 链表指针
-    char name[32];
-    uint32_t kstack_top;         // ring0 内核栈顶
+    uint32_t pid;               /* 0 */
+    uint32_t state;             /* 4 */
+    uint64_t rsp;               /* 8 —— 保存的 trapframe 栈指针 */
+    uint64_t cr3;               /* 16 */
+    struct process *next;       /* 24 */
+    char name[32];              /* 32 */
+    uint64_t kstack_top;        /* 64 —— ring3 用，内核线程置 0 */
 } process_t;
 
 void process_init(void);
 process_t *process_create(const char *name, void (*entry)(void));
-process_t *process_create_user(const char *name, void (*entry)(void), uint32_t user_stack_top);
 void schedule(void);
-void switch_to(process_t *prev, process_t *next);
-void process_exit(void);
 
 extern process_t *current_process;
 
