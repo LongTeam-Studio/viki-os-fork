@@ -114,6 +114,12 @@ void interrupt_handler(struct pt_regs *regs) {
             default: vga_puts("Unknown exception"); break;
         }
         vga_printf(" [err_code=%x]\n", regs->err_code);
+        {
+            uint32_t cr2;
+            __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+            vga_printf("  EIP=0x%x CS=0x%x EFLAGS=0x%x CR2=0x%x\n",
+                       regs->eip, regs->cs, regs->eflags, cr2);
+        }
         /* 这里可以添加死循环或panic */
         while (1) { __asm__ volatile ("hlt"); }
     } 

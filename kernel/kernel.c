@@ -190,6 +190,23 @@ void kernel_main(unsigned int magic, unsigned int addr) {
                             *(uint8_t *)(entry + 1),
                             *(uint8_t *)(entry + 2),
                             *(uint8_t *)(entry + 3));
+                    /* 给 hello 建 2 页用户栈：0x402000-0x403FFF */
+                    {
+                        void *hello_stack_phys = pmm_alloc_page();
+                        void *hello_stack_phys2 = pmm_alloc_page();
+                        if (hello_stack_phys && hello_stack_phys2) {
+                            vmm_map_page(0x402000, (uint32_t)hello_stack_phys,
+                                         PAGE_PRESENT | PAGE_RW | PAGE_USER);
+                            vmm_map_page(0x403000, (uint32_t)hello_stack_phys2,
+                                         PAGE_PRESENT | PAGE_RW | PAGE_USER);
+                            kprintf("hello stack: 0x402000 -> 0x%x, 0x403000 -> 0x%x\n",
+                                    (uint32_t)hello_stack_phys, (uint32_t)hello_stack_phys2);
+                            process_create_user("hello", (void (*)(void))entry, 0x403FF8);
+                            kprintf("hello process created: entry=0x%x esp=0x403FF8\n", entry);
+                        } else {
+                            kprintf("hello stack alloc failed\n");
+                        }
+                    }
                 } else {
                     kprintf("elf_load failed: %d\n", rc);
                 }
