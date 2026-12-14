@@ -11,7 +11,8 @@
 #include "keyboard.h"
 #include "process.h"
 #include "../include/ata.h" //这个不必多言
-#include "../include/ext2.h" //基础ext2
+#include "../include/ext2.h"
+#include "../include/elf.h" //基础ext2
 
 extern uint8_t boot_stack_top[];   /* 来自 boot.S，引导栈顶 */
 extern void enter_ring3(uint32_t entry, uint32_t stack_top);
@@ -170,6 +171,35 @@ void kernel_main(unsigned int magic, unsigned int addr) {
         } else {
             kprintf("Read failed: %d\n", rlen);
         }
+    /* 前置 B+C 测试：解析 hello.elf 并加载到 0x400000 */
+    {
+        static uint8_t elfbuf[8192];
+        uint32_t elfo = ext2_get_inode_by_name("hello.elf");
+        if (elfo != 0) {
+            int elen = ext2_read_file(elfo, elfbuf, sizeof(elfbuf));
+            if (elen > 0) {
+                uint32_t entry = 0;
+                int rc;
+                kprintf("Read ELF: %d bytes (inode %u)\n", elen, elfo);
+                elf_dump(elfbuf, (uint32_t)elen);
+                rc = elf_load(elfbuf, (uint32_t)elen, &entry);
+                if (rc == 0) {
+                    kprintf("Loaded at 0x%x, bytes: 0x%x 0x%x 0x%x 0x%x\n",
+                            entry,
+                            *(uint8_t *)(entry + 0),
+                            *(uint8_t *)(entry + 1),
+                            *(uint8_t *)(entry + 2),
+                            *(uint8_t *)(entry + 3));
+                } else {
+                    kprintf("elf_load failed: %d\n", rc);
+                }
+            } else {
+                kprintf("Read ELF failed: %d\n", elen);
+            }
+        } else {
+            kprintf("No hello.elf on this disk\n");
+        }
+    }
     }
     }
     /* 最后一刻才开中断，让 Ring3 和调度器跑起来 */
