@@ -128,6 +128,7 @@ void vmm_map_page(uint32_t virt, uint32_t phys, uint32_t flags)
     /* 步骤 4：设置 PTE，建立虚拟->物理映射 */
     uint32_t *pt = (uint32_t *)PT_VADDR(pd_index);
     pt[pt_index] = (phys & PAGE_ADDR_MASK) | flags;
+    __asm__ volatile("invlpg (%0)" :: "r"(virt) : "memory");
 }
 
 /*
@@ -281,6 +282,14 @@ void page_fault_handler(struct pt_regs *regs)
         kprintf("  - Fault during instruction fetch\n");
     }
     kprintf("EIP: 0x%x\n", regs->eip);
+    {
+        uint8_t *cp = (uint8_t *)regs->eip;
+        kprintf("  code@eip: %02x %02x %02x %02x %02x %02x\n",
+                cp[0], cp[1], cp[2], cp[3], cp[4], cp[5]);
+    }
+    kprintf("  CS=0x%x  EFLAGS=0x%x  useresp=0x%x  ss=0x%x\n", regs->cs, regs->eflags, regs->useresp, regs->ss);
+    kprintf("  eax=0x%x  ebx=0x%x  ecx=0x%x  edx=0x%x\n", regs->eax, regs->ebx, regs->ecx, regs->edx);
+    kprintf("  esi=0x%x  edi=0x%x  ebp=0x%x\n", regs->esi, regs->edi, regs->ebp);
 
     /* 页错误在当前阶段是致命错误，挂起系统 */
     while (1) {

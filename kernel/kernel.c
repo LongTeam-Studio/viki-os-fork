@@ -201,7 +201,7 @@ void kernel_main(unsigned int magic, unsigned int addr) {
                                          PAGE_PRESENT | PAGE_RW | PAGE_USER);
                             kprintf("hello stack: 0x402000 -> 0x%x, 0x403000 -> 0x%x\n",
                                     (uint32_t)hello_stack_phys, (uint32_t)hello_stack_phys2);
-                            process_create_user("hello", (void (*)(void))entry, 0x403FF8);
+                            enter_ring3((uint32_t)entry, 0x403FF8);
                             kprintf("hello process created: entry=0x%x esp=0x403FF8\n", entry);
                         } else {
                             kprintf("hello stack alloc failed\n");

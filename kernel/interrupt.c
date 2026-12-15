@@ -119,6 +119,12 @@ void interrupt_handler(struct pt_regs *regs) {
             __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
             vga_printf("  EIP=0x%x CS=0x%x EFLAGS=0x%x CR2=0x%x\n",
                        regs->eip, regs->cs, regs->eflags, cr2);
+
+        {
+            uint8_t *cp = (uint8_t *)regs->eip;
+            vga_printf("  code@eip: %02x %02x %02x %02x %02x %02x\n",
+                       cp[0], cp[1], cp[2], cp[3], cp[4], cp[5]);
+        }
         }
         /* 这里可以添加死循环或panic */
         while (1) { __asm__ volatile ("hlt"); }

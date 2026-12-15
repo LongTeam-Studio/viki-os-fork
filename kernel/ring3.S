@@ -7,6 +7,7 @@
  *  8(%esp) = stack_top 用户栈顶
  */
 enter_ring3:
+    cli
     movl 4(%esp), %ecx
     movl 8(%esp), %edx
 
@@ -21,7 +22,8 @@ enter_ring3:
     pushl $0x23
     pushl %edx
     pushfl
-    orl $0x200, (%esp)
+    andl $0xFFFFFDFF, (%esp)
+    andl $0xFFFEFFFF, (%esp)
     pushl $0x1B
     pushl %ecx
     iret
