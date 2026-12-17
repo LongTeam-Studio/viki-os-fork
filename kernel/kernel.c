@@ -136,7 +136,10 @@ void kernel_main(unsigned int magic, unsigned int addr) {
     kfree(p3);
     kprintf("kfree test PASSED!\n");
     /* ATA 硬盘测试 */
+    kprintf("MARK_0: before ata_init\n");
     ata_init();
+    kprintf("MARK_1: after ata_init\n");
+    kprintf("DEBUG: ata_drive_present()=%d\n", ata_drive_present());
       if (ata_drive_present()) {
       uint16_t buf[256]; /* 512 bytes */
       ata_read_sectors(0, 1, buf); /* 读第 0 个扇区 */
@@ -201,7 +204,7 @@ void kernel_main(unsigned int magic, unsigned int addr) {
                                          PAGE_PRESENT | PAGE_RW | PAGE_USER);
                             kprintf("hello stack: 0x402000 -> 0x%x, 0x403000 -> 0x%x\n",
                                     (uint32_t)hello_stack_phys, (uint32_t)hello_stack_phys2);
-                            enter_ring3((uint32_t)entry, 0x403FF8);
+                            process_create_user("hello", (void (*)(void))entry, 0x403FF8);
                             kprintf("hello process created: entry=0x%x esp=0x403FF8\n", entry);
                         } else {
                             kprintf("hello stack alloc failed\n");

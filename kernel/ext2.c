@@ -4,6 +4,7 @@
 
 static ext2_superblock_t superblock;
 static uint16_t block_buffer[2048];
+static uint16_t ind_buffer[2048];  /* 4KB buffer for indirect block */
 static uint32_t g_block_bitmap = 2;
 static uint32_t g_inode_bitmap = 3;
 static uint32_t g_inode_table = 4;
@@ -471,5 +472,28 @@ int ext2_read_file(uint32_t inode_num, uint8_t *out_buf, uint32_t max_size) {
         }
     }
 
+    /* 间接块：i_block[12]，覆盖 48KB 之后的文件内容 */
+    if (to_read > 12u * bs && inode.i_block[12] != 0) {
+        uint32_t ind_blk = inode.i_block[12];
+        uint32_t ppb = bs / 4;
+        uint32_t ind_idx;
+        uint32_t ind_base = 12u * bs;
+
+        ata_read_sectors(ind_blk * (bs / 512), bs / 512, ind_buffer);
+
+        for (ind_idx = 0; ind_idx < ppb; ind_idx++) {
+            uint32_t blk = ((uint32_t *)ind_buffer)[ind_idx];
+            if (blk == 0) break;
+            offset = ind_base + ind_idx * bs;
+            if (offset >= to_read) break;
+            chunk = to_read - offset;
+            if (chunk > bs) chunk = bs;
+
+            ata_read_sectors(blk * (bs / 512), bs / 512, block_buffer);
+            for (j = 0; j < chunk; j++) {
+                out_buf[offset + j] = ((uint8_t *)block_buffer)[j];
+            }
+        }
+    }
     return (int)to_read;
 }

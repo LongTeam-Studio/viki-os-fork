@@ -18,7 +18,7 @@ void process_init(void) {
 
     memset(&boot_process, 0, sizeof(boot_process));
     boot_process.pid = 0;
-    boot_process.state = TASK_RUNNING;
+    boot_process.state = TASK_BLOCKED;
     strcpy(boot_process.name, "boot");
     current_process = &boot_process;
 }

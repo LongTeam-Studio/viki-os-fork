@@ -240,6 +240,5 @@ void interrupt_init(void) {
     /* 初始化8259PIC */
     pic_init();
     /* 打开 CPU 中断总开关，让 IRQ 能进 CPU */
-    __asm__ volatile ("sti");
 }
 
