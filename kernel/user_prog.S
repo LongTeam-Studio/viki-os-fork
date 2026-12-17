@@ -4,7 +4,7 @@
 .set SYS_EXIT,  1
 .set SYS_READ,  3
 .set SYS_WRITE, 4
-.set SYS_LS, 100
+.set SYS_LS, 500
 
 user_entry:
     movl $SYS_WRITE, %eax

@@ -3,6 +3,13 @@
 #include "../include/interrupt.h"
 #include "../include/keyboard.h"
 #include "../include/ext2.h"
+
+#include "../include/mmu.h"
+#include "../include/pmm.h"
+#include "../include/string.h"
+
+/* 用户堆 break（brk syscall 使用的当前值） */
+static uint32_t user_brk = 0x10000000;
 /*
  * 系统调用分发
  * 参数约定（Linux i386 风格）：
@@ -46,6 +53,55 @@ void syscall_handler(struct pt_regs *regs) {
             regs->eax = 1;
             break;
             }
+        case SYS_brk: {
+            uint32_t req = regs->ebx;
+            if (req == 0 || req <= user_brk) {
+                regs->eax = user_brk;
+                break;
+            }
+            uint32_t vstart = (user_brk + 0xFFF) & ~0xFFFu;
+            uint32_t vend   = (req + 0xFFF) & ~0xFFFu;
+            uint32_t mapped = user_brk;
+            for (uint32_t p = vstart; p < vend; p += PAGE_SIZE) {
+                void *phys = pmm_alloc_page();
+                if (!phys) {
+                    vga_printf("[brk] OOM at 0x%x\n", p);
+                    break;
+                }
+                vmm_map_page(p, (uint32_t)phys, PAGE_PRESENT | PAGE_RW | PAGE_USER);
+                for (int j = 0; j < PAGE_SIZE; j++) {
+                    *(uint8_t *)(p + j) = 0;
+                }
+                mapped = p + PAGE_SIZE;
+            }
+            user_brk = mapped;
+            regs->eax = user_brk;
+            break;
+        }
+        case SYS_ioctl: {
+            uint32_t req = regs->ecx;
+            if (req == 0x5413) {   /* TIOCGWINSZ */
+                struct { uint16_t row, col, xpix, ypix; } *ws = (void *)regs->edx;
+                if (!ws) { regs->eax = (uint32_t)-14; break; }
+                ws->row = 25; ws->col = 80; ws->xpix = 0; ws->ypix = 0;
+                regs->eax = 0;
+            } else {
+                regs->eax = (uint32_t)-25;   /* ENOTTY */
+            }
+            break;
+        }
+        case SYS_uname: {
+            struct { char sysname[65]; char nodename[65]; char release[65]; char version[65]; char machine[65]; char domainname[65]; } *u = (void *)regs->ebx;
+            if (!u) { regs->eax = (uint32_t)-14; break; }
+            strcpy(u->sysname,   "Linux");
+            strcpy(u->nodename,  "viki");
+            strcpy(u->release,   "0.1");
+            strcpy(u->version,   "#1");
+            strcpy(u->machine,   "i686");
+            strcpy(u->domainname, "(none)");
+            regs->eax = 0;
+            break;
+        }
         case SYS_getpid:
             regs->eax = 1;
             break;
