@@ -11,6 +11,7 @@
 #define SYS_brk     45
 #define SYS_ioctl   54
 #define SYS_uname   122
+#define SYS_set_thread_area 243
 #define SYS_ls   500
 #define SYS_cat  501
 

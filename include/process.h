@@ -8,6 +8,9 @@
 #define TASK_READY   1
 #define TASK_BLOCKED 2
 #define TASK_ZOMBIE  3
+#define TASK_DEAD_K  4
+
+struct vfs_file;
 
 typedef struct process {
     uint32_t pid;                // 进程ID
@@ -17,6 +20,17 @@ typedef struct process {
     struct process *next;        // 链表指针
     char name[32];
     uint32_t kstack_top;         // ring0 内核栈顶
+    struct vfs_file *fd_table[32];   /* VFS fd table */
+    int       exit_code;         /* exit / exit_group 的退出码 */
+    struct process *parent;      /* 父进程，wait4 用 */
+    uint32_t tls_base;           /* ★ per-process TLS base */
+    uint32_t tls_limit;          /* ★ TLS GDT limit */
+    uint32_t tls_gran;           /* ★ TLS GDT gran byte */
+    int child_count;             /* ★ number of children (live+zombie) for wait4 */
+    char cwd[64];                /* ★ per-process cwd */
+    uint32_t exe_ino;            /* ★ 当前 PD 里加载的 ELF inode */
+    struct process *all_next;   /* ★ 所有进程链表 */
+    uint64_t start_time;         /* ★ PIT tick, 进程创建时刻 */
 } process_t;
 
 void process_init(void);
@@ -27,5 +41,11 @@ void switch_to(process_t *prev, process_t *next);
 void process_exit(void);
 
 extern process_t *current_process;
+process_t *find_process_by_pid(uint32_t pid);
+
+struct pt_regs;
+int do_fork(struct pt_regs *regs);
+int do_wait4(int target_pid, int *wstatus);
+void process_mark_zombie(void);
 
 #endif

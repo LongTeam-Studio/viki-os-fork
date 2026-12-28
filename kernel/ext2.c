@@ -22,7 +22,7 @@ static uint32_t get_inode_size(void) {
     return superblock.s_inode_size ? superblock.s_inode_size : 128u;
 }
 
-static void ext2_read_inode(uint32_t inode_num, ext2_inode_t *inode_out) {
+void ext2_read_inode(uint32_t inode_num, ext2_inode_t *inode_out) {
     uint32_t bs = get_block_size();
     uint32_t is = get_inode_size();
     uint32_t inode_index = inode_num - 1;
@@ -82,8 +82,10 @@ static uint32_t ext2_alloc_inode(void) {
 
     ata_read_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
     for (i = 11; i < superblock.s_inodes_count; i++) {
-        uint32_t byte_i = i / 8;
-        uint32_t bit_i = i % 8;
+        /* ★ ext2 规范: bit (i-1) = inode i (原来用 bit i 是 off-by-one) */
+        uint32_t idx    = i - 1;
+        uint32_t byte_i = idx / 8;
+        uint32_t bit_i  = idx % 8;
         if (!(bm[byte_i] & (1u << bit_i))) {
             bm[byte_i] |= (1u << bit_i);
             ata_write_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
@@ -496,4 +498,300 @@ int ext2_read_file(uint32_t inode_num, uint8_t *out_buf, uint32_t max_size) {
         }
     }
     return (int)to_read;
+}
+
+
+/* ============ VFS L1 support ============ */
+
+uint32_t ext2_dir_lookup(uint32_t dir_ino, const char *name, uint32_t name_len) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t dir_inode;
+    uint32_t bi, total_blocks, offset, limit;
+    uint8_t *ptr;
+    ext2_dir_entry_t *entry;
+
+    if (dir_ino == 0) return 0;
+    ext2_read_inode(dir_ino, &dir_inode);
+    if ((dir_inode.i_mode & 0xF000) != 0x4000) return 0;
+
+    total_blocks = (dir_inode.i_size + bs - 1) / bs;
+    if (total_blocks > 12) total_blocks = 12;   /* direct blocks only */
+
+    for (bi = 0; bi < total_blocks; bi++) {
+        uint32_t blk = dir_inode.i_block[bi];
+        if (blk == 0) break;
+        ata_read_sectors(blk * (bs / 512), bs / 512, block_buffer);
+        ptr = (uint8_t *)block_buffer;
+        limit = bs;
+        if (bi == total_blocks - 1 && dir_inode.i_size % bs)
+            limit = dir_inode.i_size % bs;
+        offset = 0;
+        while (offset < limit) {
+            entry = (ext2_dir_entry_t *)(ptr + offset);
+            if (entry->rec_len == 0) break;
+            if (entry->inode != 0 && entry->name_len == name_len) {
+                uint32_t match = 1;
+                for (uint32_t k = 0; k < name_len; k++) {
+                    if (entry->name[k] != name[k]) { match = 0; break; }
+                }
+                if (match) return entry->inode;
+            }
+            offset += entry->rec_len;
+        }
+    }
+    return 0;
+}
+
+uint32_t ext2_lookup_path(const char *path) {
+    uint32_t cur_ino = 2;
+    const char *p;
+    char _relbuf[256];
+
+    if (!path) return 0;
+
+    /* ★ 相对路径 → 绝对路径（cwd 恒为 "/"）
+     *   在 ext2 层做：这样 statx/fstatat64 等绕 vfs_lookup_path 的 path 也能认 */
+    if (path[0] != '/') {
+        const char *_q = path;
+        while (_q[0] == '.' && _q[1] == '/') _q += 2;
+        if ((_q[0] == '.' && _q[1] == 0) || _q[0] == 0) {
+            path = "/";
+        } else {
+            int _i = 0;
+            _relbuf[_i++] = '/';
+            while (*_q && _i < 255) _relbuf[_i++] = *_q++;
+            _relbuf[_i] = 0;
+            path = _relbuf;
+        }
+    }
+    if (path[0] != '/') return 0;
+
+    p = path + 1;
+    while (*p) {
+        const char *seg = p;
+        while (*p && *p != '/') p++;
+        uint32_t seg_len = (uint32_t)(p - seg);
+        if (seg_len == 0) { if (*p) p++; continue; }
+        cur_ino = ext2_dir_lookup(cur_ino, seg, seg_len);
+        if (cur_ino == 0) return 0;
+        if (*p == '/') p++;
+    }
+    return cur_ino;
+}
+
+int ext2_read_range(uint32_t ino, uint32_t offset, uint8_t *buf, uint32_t len) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t inode;
+    uint32_t done = 0;
+
+    if (ino == 0 || buf == 0) return -1;
+    ext2_read_inode(ino, &inode);
+    if (offset >= inode.i_size) return 0;
+    if (offset + len > inode.i_size) len = inode.i_size - offset;
+
+    while (done < len) {
+        uint32_t cur = offset + done;
+        uint32_t lb = cur / bs;
+        uint32_t boff = cur % bs;
+        uint32_t chunk = bs - boff;
+        if (chunk > len - done) chunk = len - done;
+
+        uint32_t phys = 0;
+        if (lb < 12) {
+            phys = inode.i_block[lb];
+        } else if (lb < 12 + bs / 4) {
+            if (inode.i_block[12] != 0) {
+                ata_read_sectors(inode.i_block[12] * (bs / 512), bs / 512, ind_buffer);
+                phys = ((uint32_t *)ind_buffer)[lb - 12];
+            }
+        }
+        if (phys == 0) return -1;
+
+        ata_read_sectors(phys * (bs / 512), bs / 512, block_buffer);
+        for (uint32_t j = 0; j < chunk; j++)
+            buf[done + j] = ((uint8_t *)block_buffer)[boff + j];
+        done += chunk;
+    }
+    return (int)len;
+}
+
+
+int ext2_dir_next(uint32_t dir_ino, uint32_t *offset_io,
+                  char *name_out, uint32_t *ino_out, uint8_t *type_out) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t dir_inode;
+    uint32_t off = *offset_io;
+    uint32_t lb, boff, blk;
+    ext2_dir_entry_t *e;
+
+    if (dir_ino == 0) return -1;
+    ext2_read_inode(dir_ino, &dir_inode);
+    if ((dir_inode.i_mode & 0xF000) != 0x4000) return -1;
+    if (off >= dir_inode.i_size) return -1;
+
+    lb = off / bs;
+    boff = off % bs;
+    if (lb >= 12) return -1;
+    blk = dir_inode.i_block[lb];
+    if (blk == 0) return -1;
+
+    ata_read_sectors(blk * (bs / 512), bs / 512, block_buffer);
+    e = (ext2_dir_entry_t *)((uint8_t *)block_buffer + boff);
+    if (e->rec_len == 0) return -1;
+
+    if (e->inode == 0) {
+        *offset_io += e->rec_len;
+        return 0;
+    }
+
+    uint32_t nlen = e->name_len;
+    if (nlen > 255) return -1;
+    for (uint32_t i = 0; i < nlen; i++) name_out[i] = e->name[i];
+    name_out[nlen] = 0;
+    *ino_out = e->inode;
+    *type_out = e->file_type;
+    *offset_io += e->rec_len;
+    return 1;
+}
+
+
+/* ================= ext2_write_file —— write data at offset ================= */
+int ext2_write_file(uint32_t ino, uint32_t offset, const void *buf, uint32_t len) {
+    if (ino == 0 || !buf) return -1;
+    ext2_inode_t inode;
+    ext2_read_inode(ino, &inode);
+    if ((inode.i_mode & 0xF000) != 0x8000) return -1;
+
+    uint32_t bs = get_block_size();
+    uint32_t written = 0;
+    while (written < len) {
+        uint32_t foff = offset + written;
+        uint32_t bidx = foff / bs;
+        uint32_t boff = foff % bs;
+        if (bidx >= 12) break;   /* MVP: 只 direct blocks 0-11 (<=12KB) */
+
+        uint32_t blk = inode.i_block[bidx];
+        if (blk == 0) {
+            blk = ext2_alloc_block();
+            if (!blk) { if (written) break; return -1; }
+            inode.i_block[bidx] = blk;
+            mem_zero(block_buffer, bs);
+        } else if (boff != 0 || (len - written) < bs) {
+            ata_read_sectors(blk * (bs / 512), bs / 512, block_buffer);
+        }
+
+        uint32_t chunk = bs - boff;
+        if (chunk > len - written) chunk = len - written;
+        for (uint32_t i = 0; i < chunk; i++)
+            ((uint8_t *)block_buffer)[boff + i] = ((const uint8_t *)buf)[written + i];
+        ata_write_sectors(blk * (bs / 512), bs / 512, block_buffer);
+        written += chunk;
+    }
+
+    if (offset + written > inode.i_size) inode.i_size = offset + written;
+    {
+        uint32_t nb = 0;
+        for (int i = 0; i < 12; i++) if (inode.i_block[i]) nb++;
+        inode.i_blocks = nb * (bs / 512);
+    }
+    ext2_write_inode(ino, &inode);
+    return (int)written;
+}
+
+/* ================= ext2_create_file_at —— 父目录可配 ================= */
+int ext2_create_file_at(uint32_t parent_ino, const char *name, uint32_t mode) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t parent;
+    ext2_inode_t new_inode;
+    uint32_t dir_block;
+    uint32_t offset = 0;
+    uint32_t last_offset = 0;
+    ext2_dir_entry_t *entry, *last_entry;
+    uint32_t name_len = 0, new_ino;
+    uint32_t actual_len, remain_len, last_min_len;
+    uint32_t i;
+    uint8_t *ptr;
+
+    while (name[name_len]) name_len++;
+    if (name_len == 0 || name_len > 254) return -1;
+
+    ext2_read_inode(parent_ino, &parent);
+    if ((parent.i_mode & 0xF000) != 0x4000) return -1;
+    dir_block = parent.i_block[0];
+    if (dir_block == 0) return -1;
+
+    ata_read_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    ptr = (uint8_t *)block_buffer;
+
+    /* 已存在检查 */
+    while (offset < parent.i_size) {
+        entry = (ext2_dir_entry_t *)(ptr + offset);
+        if (entry->rec_len == 0) break;
+        if (entry->inode != 0 && entry->name_len == name_len) {
+            uint32_t match = 1;
+            for (i = 0; i < name_len; i++)
+                if (entry->name[i] != name[i]) { match = 0; break; }
+            if (match) return -17;
+        }
+        last_offset = offset;
+        offset += entry->rec_len;
+    }
+    last_entry = (ext2_dir_entry_t *)(ptr + last_offset);
+
+    actual_len = 8 + name_len;
+    if (actual_len % 4) actual_len += 4 - (actual_len % 4);
+    last_min_len = 8 + last_entry->name_len;
+    if (last_min_len % 4) last_min_len += 4 - (last_min_len % 4);
+    if (last_entry->rec_len < last_min_len + actual_len) {
+        vga_printf("EXT2: no space for '%s' in dir (need %u, have %u)\n",
+                   name, last_min_len + actual_len, last_entry->rec_len);
+        return -1;
+    }
+    remain_len = last_entry->rec_len - last_min_len;
+
+    new_ino = ext2_alloc_inode();
+    if (new_ino == 0) return -1;
+
+    mem_zero(&new_inode, sizeof(new_inode));
+    new_inode.i_mode = 0x8000 | (mode & 0xFFF);
+    new_inode.i_size = 0;
+    new_inode.i_links_count = 1;
+    new_inode.i_blocks = 0;
+    ext2_write_inode(new_ino, &new_inode);
+
+    /* 插 dirent */
+    ata_read_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    ptr = (uint8_t *)block_buffer;
+    last_entry = (ext2_dir_entry_t *)(ptr + last_offset);
+    last_entry->rec_len = last_min_len;
+    entry = (ext2_dir_entry_t *)(ptr + last_offset + last_min_len);
+    entry->inode = new_ino;
+    entry->rec_len = remain_len;
+    entry->name_len = name_len;
+    entry->file_type = 1;
+    for (i = 0; i < name_len; i++) entry->name[i] = name[i];
+    entry->name[name_len] = 0;
+
+    ata_write_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    vga_printf("EXT2: created '%s' (ino %u)\n", name, new_ino);
+    return (int)new_ino;
+}
+
+
+/* ================= ext2_truncate —— 清空文件（不 free 块） ================= */
+void ext2_truncate(uint32_t ino) {
+    if (ino == 0) return;
+    ext2_inode_t inode;
+    ext2_read_inode(ino, &inode);
+    if ((inode.i_mode & 0xF000) != 0x8000) return;
+
+    /* 清 i_block[] */
+    for (int i = 0; i < 12; i++) inode.i_block[i] = 0;
+    inode.i_block[12] = 0;
+    inode.i_block[13] = 0;
+    inode.i_block[14] = 0;
+    inode.i_size = 0;
+    inode.i_blocks = 0;
+    ext2_write_inode(ino, &inode);
+    /* ★ TODO: 真正 free 旧的 data blocks —— 现在丢着，e2fsck 会 complain */
 }
