@@ -19,3 +19,10 @@ iso64h/
 disk.std.img
 *.std.img
 *.dirty
+
+# 调试 dump 垃圾（echo > filename 手滑）
+cr3
+esp
+next
+pid
+state
