@@ -83,9 +83,55 @@ void vga_scroll_up(void) {
 }
 
 /* 输出单个字符 */
+static int ansi_state = 0;     /* 0=normal 1=got-ESC 2=in-CSI */
+static int ansi_num   = 0;
+
 void vga_putc(char c) {
     /* 同步输出到串口，便于 QEMU 自动化验证 */
     serial_putc(c);
+
+    /* ANSI escape 序列解析 —— ash line editing 需要 */
+    if (ansi_state == 1) {
+        if (c == '[') { ansi_state = 2; ansi_num = 0; return; }
+        ansi_state = 0; return;
+    }
+    if (ansi_state == 2) {
+        if (c >= '0' && c <= '9') { ansi_num = ansi_num * 10 + (c - '0'); return; }
+        if (c == ';') { ansi_num = 0; return; }   /* 多参数 CSI —— 重置只保最后一组 */
+        switch (c) {
+            case 'J': {
+                int y0 = (ansi_num == 2) ? 0 : cursor_y;
+                int x0 = (ansi_num == 2) ? 0 : cursor_x;
+                for (int y = y0; y < VGA_HEIGHT; y++) {
+                    int xs = (y == y0) ? x0 : 0;
+                    for (int x = xs; x < VGA_WIDTH; x++) {
+                        vga_buffer[(y * VGA_WIDTH + x) * 2] = ' ';
+                        vga_buffer[(y * VGA_WIDTH + x) * 2 + 1] = current_color;
+                    }
+                }
+                if (ansi_num == 2) { cursor_x = 0; cursor_y = 0; }
+                break;
+            }
+            case 'K': {
+                for (int x = cursor_x; x < VGA_WIDTH; x++) {
+                    vga_buffer[(cursor_y * VGA_WIDTH + x) * 2] = ' ';
+                    vga_buffer[(cursor_y * VGA_WIDTH + x) * 2 + 1] = current_color;
+                }
+                break;
+            }
+            case 'H': case 'f':
+                cursor_x = 0; cursor_y = 0; break;
+            case 'A': if (cursor_y > 0) cursor_y--; break;
+            case 'B': if (cursor_y < VGA_HEIGHT - 1) cursor_y++; break;
+            case 'C': if (cursor_x < VGA_WIDTH - 1) cursor_x++; break;
+            case 'D': if (cursor_x > 0) cursor_x--; break;
+            default: break;
+        }
+        ansi_state = 0;
+        vga_set_hw_cursor(cursor_x, cursor_y);
+        return;
+    }
+    if (c == 0x1b) { ansi_state = 1; return; }
 
     switch (c) {
         case '\n':

@@ -8,6 +8,7 @@
 #include "../include/keyboard.h"
 #include "../include/pit.h"
 #include "../include/process.h"
+#include "../include/panic.h"
 
 /* 定义中断处理函数指针数组，保存每个中断向量的C处理函数 */
 static void (*interrupt_handlers[IDT_ENTRIES])(struct pt_regs *);
@@ -94,6 +95,38 @@ void interrupt_handler(struct pt_regs *regs) {
             return;
         }
 
+        serial_putc('E'); serial_putc('X'); serial_putc('C'); serial_putc('=');
+        serial_putc('0' + (current_process ? current_process->pid % 10 : 0));
+        serial_putc(' ');
+
+        /* DIAG: register + user stack dump */
+        serial_putc('R'); serial_putc('=');
+        {
+            uint32_t _r[9];
+            _r[0] = regs->eax;     _r[1] = regs->ebx;
+            _r[2] = regs->ecx;     _r[3] = regs->edx;
+            _r[4] = regs->esi;     _r[5] = regs->edi;
+            _r[6] = regs->ebp;     _r[7] = regs->eip;
+            _r[8] = regs->useresp;
+            for (int _i = 0; _i < 9; _i++) {
+                uint32_t _v = _r[_i];
+                for (int _sh = 28; _sh >= 0; _sh -= 4)
+                    serial_putc("0123456789abcdef"[(_v >> _sh) & 0xF]);
+                serial_putc(' ');
+            }
+        }
+        serial_putc('\n');
+        serial_putc('U'); serial_putc('S'); serial_putc('=');
+        if (regs->useresp) {
+            for (int _i = 0; _i < 24; _i++) {
+                uint32_t _v = *(uint32_t *)(regs->useresp + _i * 4);
+                for (int _sh = 28; _sh >= 0; _sh -= 4)
+                    serial_putc("0123456789abcdef"[(_v >> _sh) & 0xF]);
+                serial_putc(' ');
+            }
+        }
+        serial_putc('\n');
+
         vga_printf("CPU Exception %d: ", regs->int_no);
         switch (regs->int_no) {
             case 0: vga_puts("Divide by zero"); break;
@@ -126,8 +159,12 @@ void interrupt_handler(struct pt_regs *regs) {
                        cp[0], cp[1], cp[2], cp[3], cp[4], cp[5]);
         }
         }
-        /* 这里可以添加死循环或panic */
-        while (1) { __asm__ volatile ("hlt"); }
+        {
+            uint32_t _cr2;
+            __asm__ volatile ("mov %%cr2, %0" : "=r"(_cr2));
+            panic("exception #%u, err=0x%x, eip=0x%x, cr2=0x%x",
+                  regs->int_no, regs->err_code, regs->eip, _cr2);
+        }
     } 
         /* 系统调用 int 0x80 */
         else if (regs->int_no == SYSCALL_INT) {

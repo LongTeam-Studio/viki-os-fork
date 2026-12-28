@@ -144,6 +144,21 @@ void pmm_init(unsigned int multiboot_info_addr)
     if (kernel_end & (PMM_PAGE_SIZE - 1)) {
         kernel_end_frame++;
     }
+
+    /* 保留 .user 段（shell 代码在 0x200000）：PMM 必须跳过，否则被 busybox 覆盖 */
+    {
+        extern char _user_end[];
+        uint64_t ue = (uint64_t)(uint32_t)(unsigned long)_user_end;
+        if (ue > kernel_end) {
+            kernel_end = ue;
+            kernel_end_frame = (uint32_t)(kernel_end >> PMM_PAGE_SHIFT);
+            if (kernel_end & (PMM_PAGE_SIZE - 1)) {
+                kernel_end_frame++;
+            }
+            vga_printf("PMM: extended reserve to _user_end=0x%x (was 0x%x)\n",
+                       (uint32_t)ue, (uint32_t)(unsigned long)&_kernel_phys_end[0]);
+        }
+    }
     pmm_next_free = kernel_end_frame;
 
     /* 步骤 3：获取 Multiboot2 内存映射 */

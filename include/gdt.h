@@ -6,10 +6,12 @@
 //#define GDT_ENTRIES 8
 //#define GDT_SIZE (GDT_ENTRIES * 8)
 
-#define GDT_ENTRIES 8   /* 7 是 TSS 高 8 字节槽，8 保持 8 字节对齐 */
+#define GDT_ENTRIES 16  /* was 8; expanded for TLS (set_thread_area) */
 
 #define GDT_TSS 5
 #define GDT_TSS_SEL (GDT_TSS << 3)
+
+#define GDT_TLS 8       /* TLS slot for set_thread_area */
 
 void gdt_set_gate_raw(int num, uint32_t base, uint32_t limit,
                       uint8_t access, uint8_t granularity);

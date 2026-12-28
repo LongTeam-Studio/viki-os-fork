@@ -6,7 +6,7 @@ AS = gcc
 LD = ld
 
 # 编译选项
-CFLAGS = -m32 -ffreestanding -fno-stack-protector -fno-pic -nostdlib -Wall -Wextra -I./include -g
+CFLAGS = -m32 -ffreestanding -fno-stack-protector -fno-pic -nostdlib -Wall -Wextra -I./include -g -march=i386 -mno-sse -mno-mmx -mno-80387 -mno-fp-ret-in-387 -msoft-float
 ASFLAGS = -m32 -g
 LDFLAGS = -m elf_i386 -T linker.ld
 
@@ -75,3 +75,9 @@ clean:
 	rm -f $(OBJS) $(KERNEL_BIN) viki-os.iso iso/boot/$(KERNEL_BIN)
 
 .PHONY: all iso run_qemu run_debug_qemu run_qemu_serial clean
+
+.PHONY: symbols
+symbols:
+	nm -S $(KERNEL_BIN) | sort | python3 tools/gen_syms.py > kernel/symbols.c
+	rm -f kernel/symbols.o
+	$(MAKE) $(KERNEL_BIN)

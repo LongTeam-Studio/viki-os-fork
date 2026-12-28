@@ -37,6 +37,11 @@
 extern uint32_t boot_pde[1024];
 extern uint32_t boot_pt0[1024];
 
+/* identity 扩展到 16MB (=4 个 4MB 页表：0 复用 boot_pt0，1-3 用 boot_pt_extra) */
+#define BOOT_IDENTITY_PAGES 16   /* 4*4=16MB -> 16*4=64MB */
+__attribute__((section(".boot.bss")))
+uint32_t boot_pt_extra[BOOT_IDENTITY_PAGES][1024];
+
 /*
  * setup_paging_c - 设置初始页目录和页表（C 语言版本）
  *
@@ -53,47 +58,37 @@ extern uint32_t boot_pt0[1024];
  * 调用约定：cdecl（boot.S 通过 call 调用，返回值在 %eax）
  */
 __attribute__((section(".boot"), noinline))
-uint32_t setup_paging_c(void)
-{
-    int i;
+uint32_t setup_paging_c(void) {
+    int i, j;
 
-    /* 步骤 1：清零页目录，所有 PDE 初始为"不存在" */
-    for (i = 0; i < 1024; i++) {
-        boot_pde[i] = 0;
-    }
+    /* 步骤 1：清零 page directory */
+    for (i = 0; i < 1024; i++) boot_pde[i] = 0;
 
-    /*
-     * 步骤 2：填充页表，identity 映射前 4MB
-     * PTE[i] = (i * 4096) | PRESENT | RW
-     * 物理页 0 -> 虚拟页 0, 物理页 1 -> 虚拟页 1, ...
-     */
-    for (i = 0; i < 1024; i++) {
+    /* 步骤 2：填 boot_pt0 表（identity 0-4MB）*/
+    for (i = 0; i < 1024; i++)
         boot_pt0[i] = (uint32_t)(i * 4096) | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
+
+    /* 步骤 2b：填 boot_pt_extra[1..3]（identity 4-16MB）*/
+    for (j = 1; j < BOOT_IDENTITY_PAGES; j++) {
+        for (i = 0; i < 1024; i++) {
+            boot_pt_extra[j][i] = (uint32_t)((j * 1024 + i) * 4096)
+                                  | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
+        }
     }
 
-    /*
-     * 步骤 3：PDE[0] — identity 映射 0-4MB
-     * 虚拟 0x00000000-0x003FFFFF -> 物理 0x00000000-0x003FFFFF
-     * 保证开启分页后，当前 EIP 所在的引导代码仍可取指执行
-     */
+    /* 步骤 3：PDE[0..3] —— identity 0..16MB */
+    boot_pde[0] = (uint32_t)boot_pt0 | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
+    for (j = 0; j < BOOT_IDENTITY_PAGES; j++)
+        boot_pde[j] = (uint32_t)boot_pt_extra[j] | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
     boot_pde[0] = (uint32_t)boot_pt0 | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
 
-    /*
-     * 步骤 4：PDE[768] — 高半核映射
-     * 虚拟 0xC0000000-0xC03FFFFF -> 物理 0x00000000-0x003FFFFF
-     * 内核在物理 1MB，映射后虚拟地址为 KERNEL_VMA + 1MB
-     * VGA 缓冲区在物理 0xB8000，映射后虚拟地址为 KERNEL_VMA + 0xB8000
-     */
+    /* 步骤 4：PDE[768..771] —— 高半核 0xC0000000..0xC1000000 -> 0..16MB */
     boot_pde[768] = (uint32_t)boot_pt0 | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
+    for (j = 1; j < BOOT_IDENTITY_PAGES; j++)
+        boot_pde[768 + j] = (uint32_t)boot_pt_extra[j] | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
 
-    /*
-     * 步骤 5：PDE[1023] — 递归映射
-     * PDE[1023] 指向页目录自身，使 C 代码运行时可通过：
-     *   虚拟 0xFFFFF000  访问页目录（PDE[1023] 的 PTE[1023] = PDE 自身）
-     *   虚拟 0xFFC00000 + i*4096  访问页表 i
-     */
+    /* 步骤 5：递归映射 */
     boot_pde[1023] = (uint32_t)boot_pde | BOOT_PAGE_PRESENT | BOOT_PAGE_RW | BOOT_PAGE_USER;
 
-    /* 返回页目录物理地址，供 boot.S 写入 CR3 寄存器 */
     return (uint32_t)boot_pde;
 }

@@ -262,9 +262,19 @@ void vmm_init(void)
  *   bit 3 (RSVD): 1=保留位写入错误
  *   bit 4 (I/D): 1=取指时错误（指令获取）
  */
+static int in_pf = 0;   /* PF 重入保护 */
+
 void page_fault_handler(struct pt_regs *regs)
 {
     uint32_t fault_addr = read_cr2();
+
+    /* 重入保护：PF handler 里再踩 PF —— 直接打印 double fault 然后 halt */
+    if (in_pf) {
+        kprintf("\n**** DOUBLE FAULT in PF handler: CR2=0x%x EIP=0x%x ****\n",
+                fault_addr, regs->eip);
+        while (1) { __asm__ volatile ("hlt"); }
+    }
+    in_pf = 1;
 
     kprintf("\n**** PAGE FAULT ****\n");
     kprintf("Faulting address (CR2): 0x%x\n", fault_addr);
@@ -275,24 +285,29 @@ void page_fault_handler(struct pt_regs *regs)
             (regs->err_code & 2) ? "write" : "read");
     kprintf("  - Mode:      %s\n",
             (regs->err_code & 4) ? "user" : "kernel");
-    if (regs->err_code & 8) {
-        kprintf("  - Reserved bit set in page table entry!\n");
-    }
-    if (regs->err_code & 0x10) {
-        kprintf("  - Fault during instruction fetch\n");
-    }
+    if (regs->err_code & 8)  kprintf("  - Reserved bit set in page table entry!\n");
+    if (regs->err_code & 0x10) kprintf("  - Fault during instruction fetch\n");
     kprintf("EIP: 0x%x\n", regs->eip);
-    {
-        uint8_t *cp = (uint8_t *)regs->eip;
+
+    /* 先打寄存器 —— 这是诊断的关键，不要被 code@eip 的二次 fault 吞掉 */
+    kprintf("  CS=0x%x  EFLAGS=0x%x  useresp=0x%x  ss=0x%x\n",
+            regs->cs, regs->eflags, regs->useresp, regs->ss);
+    kprintf("  eax=0x%x  ebx=0x%x  ecx=0x%x  edx=0x%x\n",
+            regs->eax, regs->ebx, regs->ecx, regs->edx);
+    kprintf("  esi=0x%x  edi=0x%x  ebp=0x%x\n",
+            regs->esi, regs->edi, regs->ebp);
+
+    /* 最后才读 code@eip —— 且只在 eip 落在已知映射范围才读 */
+    if ((regs->eip >= 0x08048000u && regs->eip < 0x08300000u) ||
+        (regs->eip >= 0xC0100000u && regs->eip < 0xC0200000u) ||
+        (regs->eip >= 0x00400000u && regs->eip < 0x00402000u)) {
+        const uint8_t *cp = (const uint8_t *)regs->eip;
         kprintf("  code@eip: %02x %02x %02x %02x %02x %02x\n",
                 cp[0], cp[1], cp[2], cp[3], cp[4], cp[5]);
+    } else {
+        kprintf("  code@eip: <eip 0x%x not in known mapped range — skipped>\n",
+                regs->eip);
     }
-    kprintf("  CS=0x%x  EFLAGS=0x%x  useresp=0x%x  ss=0x%x\n", regs->cs, regs->eflags, regs->useresp, regs->ss);
-    kprintf("  eax=0x%x  ebx=0x%x  ecx=0x%x  edx=0x%x\n", regs->eax, regs->ebx, regs->ecx, regs->edx);
-    kprintf("  esi=0x%x  edi=0x%x  ebp=0x%x\n", regs->esi, regs->edi, regs->ebp);
 
-    /* 页错误在当前阶段是致命错误，挂起系统 */
-    while (1) {
-        __asm__ volatile ("hlt");
-    }
+    while (1) { __asm__ volatile ("hlt"); }
 }

@@ -18,3 +18,4 @@ iso64/
 iso64h/
 disk.std.img
 *.std.img
+*.dirty
