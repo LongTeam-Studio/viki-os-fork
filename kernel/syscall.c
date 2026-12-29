@@ -239,7 +239,22 @@ void syscall_handler(struct pt_regs *regs) {
 
             struct linux_stat64 st;
             int rc;
-            if (path && path[0] == '/') {
+            int dirfd = (int)regs->ebx;
+            uint32_t sflags = regs->edx;
+
+            /* ★ AT_EMPTY_PATH: path 空 + dirfd 有效 → stat fd 本身
+             *   用 vfs_stat64_ino 拿完整 mode/size/nlink —— 别硬编码 st_mode */
+            if ((path == 0 || path[0] == 0) && dirfd >= 0 && sflags & 0x1000) {
+                extern process_t *current_process;
+                if (dirfd >= 0 && dirfd < 64 && current_process->fd_table[dirfd]) {
+                    struct vfs_file *_f = current_process->fd_table[dirfd];
+                    extern int vfs_stat64_ino(uint32_t, void *);
+                    rc = vfs_stat64_ino(_f->ino, &st);
+                } else {
+                    regs->eax = (uint32_t)-9;
+                    break;
+                }
+            } else if (path && path[0] == '/') {
                 rc = vfs_stat64_path(path, &st);
             } else {
                 extern process_t *current_process;
@@ -270,6 +285,7 @@ void syscall_handler(struct pt_regs *regs) {
             sx->stx_atime.tv_sec = st.st_atime;
             sx->stx_mtime.tv_sec = st.st_mtime;
             sx->stx_ctime.tv_sec = st.st_ctime;
+            kprintf("[statx] dirfd=%d path='%s' flags=0x%x -> ino=%u size=%u\n", dirfd, path ? path : "(null)", sflags, (uint32_t)st.st_ino, (uint32_t)st.st_size);
             regs->eax = 0;
             break;
         }
@@ -551,6 +567,8 @@ case 300: { /* fstatat64 */
                 if (!_f) { regs->eax = (uint32_t)-9; break; }
                 _ino = _f->ino;
                 _pgoff = regs->ebp;   /* mmap2 第 6 参数 = pgoff（页单位） */
+                kprintf("[mm-file] fd=%d ino=%u pgoff=%u len=0x%x\n",
+                        fd, _ino, _pgoff, len);
             }
             for (uint32_t i = 0; i < pages; i++) {
                 void *phys = pmm_alloc_page();
@@ -562,6 +580,11 @@ case 300: { /* fstatat64 */
                     /* 从 ext2 读对应页数据 */
                     extern int ext2_read_range(uint32_t, uint32_t, uint8_t *, uint32_t);
                     ext2_read_range(_ino, (_pgoff + i) * 4096u, (uint8_t *)va, 4096u);
+                    if (i == 0) {
+                        kprintf("[mm-file] @va=0x%x first4: %02x %02x %02x %02x\n",
+                                va, ((uint8_t*)va)[0], ((uint8_t*)va)[1],
+                                ((uint8_t*)va)[2], ((uint8_t*)va)[3]);
+                    }
                 }
             }
             regs->eax = ok ? vaddr : (uint32_t)-12;
@@ -590,6 +613,24 @@ case 300: { /* fstatat64 */
             regs->eax = 0;
             break;
         }
+        case 33: {  /* access(pathname, mode) — ld.so / glibc 用来检查文件可访问 */
+            const char *path = (const char *)regs->ebx;
+            int mode = (int)regs->ecx;
+            uint32_t ino = vfs_lookup_path(path);
+            kprintf("[access] '%s' mode=%d -> ino=%u\n", path ? path : "?", mode, ino);
+            if (ino == 0) { regs->eax = (uint32_t)-2; break; }   /* -ENOENT */
+            /* 我们没权限系统 —— 存在即可访问 */
+            regs->eax = 0;
+            break;
+        }
+        case 311:   /* set_robust_list — glibc/pthread 启动 */
+        case 386:   /* rseq — 不实现，返 -ENOSYS 让 glibc fallback */
+            regs->eax = (uint32_t)-38;
+            break;
+        case 168:   /* poll — ★ 返 -ENOSYS 让 busybox sh fallback 到阻塞 read
+                       返 0 会让 sh 认为 "stdin 空" 立即 exit → init 循环重启 sh */
+            regs->eax = (uint32_t)-38;
+            break;
         case 240: {  /* futex — stub：单线程不需要真等 */
             regs->eax = 0;
             break;
@@ -949,6 +990,7 @@ case 300: { /* fstatat64 */
         break;
 
         default:
+        kprintf("[SC-UNK] nr=%u ebx=0x%x ecx=0x%x edx=0x%x\n", nr, regs->ebx, regs->ecx, regs->edx);
     klog_printf(&klog_unk, "[syscall] unknown nr=%u\n", nr);
             regs->eax = (uint32_t)-38;   /* -ENOSYS */
             break;

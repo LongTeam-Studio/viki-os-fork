@@ -236,7 +236,9 @@ uint32_t vfs_lookup_path(const char *path) {
     }
     uint32_t _v = vfs_lookup_virtual(path);
     if (_v) return _v;
-    return ext2_lookup_path(path);
+    uint32_t _ino = ext2_lookup_path(path);
+    kprintf("[lookup] '%s' -> %u\n", path, _ino);
+    return _ino;
 }
 
 static struct klog_ring *logfs_ring(uint32_t ino) {
