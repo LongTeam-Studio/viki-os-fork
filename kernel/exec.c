@@ -1,3 +1,4 @@
+#include "../include/klog.h"
 #include "../include/vga.h"
 #include "../include/elf.h"
 /* kernel/exec.c —— execve 泛化版
@@ -287,9 +288,9 @@ static int load_elf_new(uint32_t ino, uint32_t *out_entry,
     *out_ld_entry = ld_entry;
     *out_phdr_vaddr = phdr_vaddr;
     *out_phnum = phnum;
-    vga_printf("[len] OK ino=%u type=%s base=0x%x entry=0x%x\n", ino, is_dyn ? "DYN" : "EXEC", base, entry + base);
+    klog_printf(&klog_exec, "[len] OK ino=%u type=%s base=0x%x entry=0x%x\n", ino, is_dyn ? "DYN" : "EXEC", base, entry + base);
     if (ld_base) {
-        vga_printf("[ld] ld_base=0x%x ld_entry=0x%x\n", ld_base, ld_entry);
+        klog_printf(&klog_exec, "[ld] ld_base=0x%x ld_entry=0x%x\n", ld_base, ld_entry);
     }
     return 0;
 }

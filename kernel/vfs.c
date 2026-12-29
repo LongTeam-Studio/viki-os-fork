@@ -168,6 +168,9 @@ struct vfs_file *vfs_get_console(void) {
 #define LOGFS_INO_SCHED 0x80000003u
 #define LOGFS_INO_FR    0x80000004u
 #define LOGFS_INO_UNK   0x80000005u
+#define LOGFS_INO_VFS   0x80000006u
+#define LOGFS_INO_MM    0x80000007u
+#define LOGFS_INO_EXEC  0x80000008u
 
 static int str_eq(const char *a, const char *b) {
     while (*a && *b) { if (*a != *b) return 0; a++; b++; }
@@ -232,12 +235,15 @@ uint32_t vfs_lookup_path(const char *path) {
         if (str_eq(n, "sched"))   return LOGFS_INO_SCHED;
         if (str_eq(n, "fr"))      return LOGFS_INO_FR;
         if (str_eq(n, "unknown")) return LOGFS_INO_UNK;
+        if (str_eq(n, "vfs"))     return LOGFS_INO_VFS;
+        if (str_eq(n, "mm"))      return LOGFS_INO_MM;
+        if (str_eq(n, "exec"))    return LOGFS_INO_EXEC;
         return 0;
     }
     uint32_t _v = vfs_lookup_virtual(path);
     if (_v) return _v;
     uint32_t _ino = ext2_lookup_path(path);
-    kprintf("[lookup] '%s' -> %u\n", path, _ino);
+    klog_printf(&klog_vfs, "[lookup] '%s' -> %u\n", path, _ino);
     return _ino;
 }
 
@@ -246,6 +252,9 @@ static struct klog_ring *logfs_ring(uint32_t ino) {
     if (ino == LOGFS_INO_SCHED) return &klog_sched;
     if (ino == LOGFS_INO_FR)    return &klog_fr;
     if (ino == LOGFS_INO_UNK)   return &klog_unk;
+    if (ino == LOGFS_INO_VFS)   return &klog_vfs;
+    if (ino == LOGFS_INO_MM)    return &klog_mm;
+    if (ino == LOGFS_INO_EXEC)  return &klog_exec;
     return 0;
 }
 

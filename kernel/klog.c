@@ -15,6 +15,9 @@ struct klog_ring klog_sc;
 struct klog_ring klog_sched;
 struct klog_ring klog_fr;
 struct klog_ring klog_unk;
+struct klog_ring klog_vfs;
+struct klog_ring klog_mm;
+struct klog_ring klog_exec;
 
 void klog_init(void) {
     klog_sc.head    = klog_sc.total    = 0;

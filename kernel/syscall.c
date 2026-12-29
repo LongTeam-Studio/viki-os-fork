@@ -122,9 +122,9 @@ void syscall_handler(struct pt_regs *regs) {
             char *const *argv = (char *const *)regs->ecx;
             char *const *envp = (char *const *)regs->edx;
             uint32_t eip, esp;
-            kprintf("[execve-in] '%s'\n", filename ? filename : "?");
+            klog_printf(&klog_exec, "[execve-in] '%s'\n", filename ? filename : "?");
             int r = do_execve(filename, argv, envp, &eip, &esp);
-            kprintf("[execve] r=%d\n", r);
+            klog_printf(&klog_exec, "[execve] r=%d\n", r);
             if (r < 0) { regs->eax = (uint32_t)r; break; }
             {
                 /* DIAG: 打印 execve 成功后设置的 eip/useresp + 那里字节 */
@@ -285,7 +285,7 @@ void syscall_handler(struct pt_regs *regs) {
             sx->stx_atime.tv_sec = st.st_atime;
             sx->stx_mtime.tv_sec = st.st_mtime;
             sx->stx_ctime.tv_sec = st.st_ctime;
-            kprintf("[statx] dirfd=%d path='%s' flags=0x%x -> ino=%u size=%u\n", dirfd, path ? path : "(null)", sflags, (uint32_t)st.st_ino, (uint32_t)st.st_size);
+            klog_printf(&klog_vfs,  "[statx] dirfd=%d path='%s' flags=0x%x -> ino=%u size=%u\n", dirfd, path ? path : "(null)", sflags, (uint32_t)st.st_ino, (uint32_t)st.st_size);
             regs->eax = 0;
             break;
         }
@@ -567,7 +567,7 @@ case 300: { /* fstatat64 */
                 if (!_f) { regs->eax = (uint32_t)-9; break; }
                 _ino = _f->ino;
                 _pgoff = regs->ebp;   /* mmap2 第 6 参数 = pgoff（页单位） */
-                kprintf("[mm-file] fd=%d ino=%u pgoff=%u len=0x%x\n",
+                klog_printf(&klog_mm,   "[mm-file] fd=%d ino=%u pgoff=%u len=0x%x\n",
                         fd, _ino, _pgoff, len);
             }
             for (uint32_t i = 0; i < pages; i++) {
@@ -581,7 +581,7 @@ case 300: { /* fstatat64 */
                     extern int ext2_read_range(uint32_t, uint32_t, uint8_t *, uint32_t);
                     ext2_read_range(_ino, (_pgoff + i) * 4096u, (uint8_t *)va, 4096u);
                     if (i == 0) {
-                        kprintf("[mm-file] @va=0x%x first4: %02x %02x %02x %02x\n",
+                        klog_printf(&klog_mm,   "[mm-file] @va=0x%x first4: %02x %02x %02x %02x\n",
                                 va, ((uint8_t*)va)[0], ((uint8_t*)va)[1],
                                 ((uint8_t*)va)[2], ((uint8_t*)va)[3]);
                     }
@@ -617,7 +617,7 @@ case 300: { /* fstatat64 */
             const char *path = (const char *)regs->ebx;
             int mode = (int)regs->ecx;
             uint32_t ino = vfs_lookup_path(path);
-            kprintf("[access] '%s' mode=%d -> ino=%u\n", path ? path : "?", mode, ino);
+            klog_printf(&klog_vfs,  "[access] '%s' mode=%d -> ino=%u\n", path ? path : "?", mode, ino);
             if (ino == 0) { regs->eax = (uint32_t)-2; break; }   /* -ENOENT */
             /* 我们没权限系统 —— 存在即可访问 */
             regs->eax = 0;
@@ -990,7 +990,7 @@ case 300: { /* fstatat64 */
         break;
 
         default:
-        kprintf("[SC-UNK] nr=%u ebx=0x%x ecx=0x%x edx=0x%x\n", nr, regs->ebx, regs->ecx, regs->edx);
+        klog_printf(&klog_unk,  "[SC-UNK] nr=%u ebx=0x%x ecx=0x%x edx=0x%x\n", nr, regs->ebx, regs->ecx, regs->edx);
     klog_printf(&klog_unk, "[syscall] unknown nr=%u\n", nr);
             regs->eax = (uint32_t)-38;   /* -ENOSYS */
             break;

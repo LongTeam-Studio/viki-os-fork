@@ -14,6 +14,9 @@ extern struct klog_ring klog_sc;
 extern struct klog_ring klog_sched;
 extern struct klog_ring klog_fr;
 extern struct klog_ring klog_unk;
+extern struct klog_ring klog_vfs;
+extern struct klog_ring klog_mm;
+extern struct klog_ring klog_exec;
 
 void klog_init(void);
 void klog_write(struct klog_ring *log, const char *s, uint32_t n);
