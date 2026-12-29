@@ -24,6 +24,60 @@ void set_user_brk(uint32_t v) { user_brk = v; }
  *   ebx, ecx, edx, esi, edi, ebp = 参数 1..6
  * 返回值放回 eax
  */
+/* ★ 给 unlink/unlinkat 用的路径拆解 —— 抽自 case 295 逻辑 */
+static int _resolve_parent_name(const char *path,
+                                 uint32_t *parent_ino_out,
+                                 char *name_out, int name_max) {
+    char absp[256];
+    int i;
+
+    if (!path || !path[0]) return -2;
+
+    /* 相对 → 绝对 */
+    if (path[0] != '/') {
+        const char *cwd = (current_process && current_process->cwd[0])
+                        ? current_process->cwd : "/";
+        i = 0;
+        while (cwd[i] && i < 200) { absp[i] = cwd[i]; i++; }
+        if (i == 0) absp[i++] = '/';
+        else if (absp[i-1] != '/') absp[i++] = '/';
+        const char *p = path;
+        while (*p && i < 255) absp[i++] = *p++;
+        absp[i] = 0;
+    } else {
+        i = 0;
+        while (path[i] && i < 255) { absp[i] = path[i]; i++; }
+        absp[i] = 0;
+    }
+
+    /* 找最后一个 '/' */
+    int len = 0;
+    while (absp[len]) len++;
+    int last_slash = -1;
+    for (int j = len - 1; j >= 0; j--) {
+        if (absp[j] == '/') { last_slash = j; break; }
+    }
+    if (last_slash < 0) return -2;
+
+    const char *name_ptr = absp + last_slash + 1;
+    if (name_ptr[0] == 0) return -2;   /* 以 / 结尾 → 不是文件 */
+
+    int ni = 0;
+    while (name_ptr[ni] && ni < name_max - 1) {
+        name_out[ni] = name_ptr[ni];
+        ni++;
+    }
+    name_out[ni] = 0;
+
+    absp[last_slash] = 0;
+    if (absp[0] == 0) { absp[0] = '/'; absp[1] = 0; }
+
+    uint32_t pino = vfs_lookup_path(absp);
+    if (pino == 0) return -2;
+    *parent_ino_out = pino;
+    return 0;
+}
+
 void syscall_handler(struct pt_regs *regs) {
     uint32_t nr = regs->eax;
 
@@ -282,6 +336,29 @@ case 300: { /* fstatat64 */
             break;
         }
 
+
+        case 10: {  /* unlink(pathname) —— rm 走这条 */
+            const char *path = (const char *)regs->ebx;
+            uint32_t pino = 0;
+            char name[64];
+            int r = _resolve_parent_name(path, &pino, name, 64);
+            if (r < 0) { regs->eax = (uint32_t)r; break; }
+            extern int ext2_unlink(uint32_t, const char *);
+            int u = ext2_unlink(pino, name);
+            regs->eax = (uint32_t)u;
+            break;
+        }
+        case 301: {  /* unlinkat(dirfd, pathname, flags) —— glibc/busybox rm 实际走的 */
+            const char *path = (const char *)regs->ecx;
+            uint32_t pino = 0;
+            char name[64];
+            int r = _resolve_parent_name(path, &pino, name, 64);
+            if (r < 0) { regs->eax = (uint32_t)r; break; }
+            extern int ext2_unlink(uint32_t, const char *);
+            int u = ext2_unlink(pino, name);
+            regs->eax = (uint32_t)u;
+            break;
+        }
 
         case 5:     /* open(path, flags) */
         case 295: { /* openat(dirfd, path, flags) */

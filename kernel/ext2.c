@@ -795,3 +795,155 @@ void ext2_truncate(uint32_t ino) {
     ext2_write_inode(ino, &inode);
     /* ★ TODO: 真正 free 旧的 data blocks —— 现在丢着，e2fsck 会 complain */
 }
+
+
+/* ================= ext2_lookup_in_dir —— 在指定目录下找 name ================= */
+uint32_t ext2_lookup_in_dir(uint32_t parent_ino, const char *name) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t parent;
+    uint32_t dir_block, offset = 0;
+    uint8_t *ptr;
+    ext2_dir_entry_t *entry;
+    uint32_t name_len = 0;
+    uint32_t i;
+
+    while (name[name_len]) name_len++;
+
+    ext2_read_inode(parent_ino, &parent);
+    if ((parent.i_mode & 0xF000) != 0x4000) return 0;
+    dir_block = parent.i_block[0];
+    if (dir_block == 0) return 0;
+
+    ata_read_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    ptr = (uint8_t *)block_buffer;
+    while (offset < parent.i_size) {
+        entry = (ext2_dir_entry_t *)(ptr + offset);
+        if (entry->rec_len == 0) break;
+        if (entry->inode != 0 && entry->name_len == name_len) {
+            uint32_t match = 1;
+            for (i = 0; i < name_len; i++) {
+                if (entry->name[i] != name[i]) { match = 0; break; }
+            }
+            if (match) return entry->inode;
+        }
+        offset += entry->rec_len;
+    }
+    return 0;
+}
+
+/* ================= ext2_remove_dir_entry —— 删 dirent + rec_len 合并 ================= */
+static int ext2_remove_dir_entry(uint32_t parent_ino, const char *name) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t parent;
+    uint32_t dir_block;
+    uint32_t offset = 0, prev_offset = 0;
+    uint8_t *ptr;
+    ext2_dir_entry_t *entry, *prev_entry;
+    uint32_t name_len = 0;
+    uint32_t i;
+    int found = 0;
+
+    while (name[name_len]) name_len++;
+
+    ext2_read_inode(parent_ino, &parent);
+    if ((parent.i_mode & 0xF000) != 0x4000) return -1;
+    dir_block = parent.i_block[0];
+    if (dir_block == 0) return -1;
+
+    ata_read_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    ptr = (uint8_t *)block_buffer;
+
+    while (offset < parent.i_size) {
+        entry = (ext2_dir_entry_t *)(ptr + offset);
+        if (entry->rec_len == 0) break;
+        if (entry->inode != 0 && entry->name_len == name_len) {
+            uint32_t match = 1;
+            for (i = 0; i < name_len; i++) {
+                if (entry->name[i] != name[i]) { match = 0; break; }
+            }
+            if (match) {
+                found = 1;
+                if (offset == 0) {
+                    /* 首个 dirent —— 无 prev 无法合并 —— 清 inode 位让 ls 跳过 */
+                    entry->inode = 0;
+                } else {
+                    /* 合并到 prev —— rec_len 相加 */
+                    prev_entry = (ext2_dir_entry_t *)(ptr + prev_offset);
+                    prev_entry->rec_len = (uint16_t)(prev_entry->rec_len + entry->rec_len);
+                }
+                break;
+            }
+        }
+        prev_offset = offset;
+        offset += entry->rec_len;
+    }
+
+    if (!found) return -2;
+    ata_write_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    return 0;
+}
+
+/* ================= ext2_free_block —— block bitmap 清 0 (block 0-based) ================= */
+static void ext2_free_block(uint32_t blk) {
+    uint32_t bs = get_block_size();
+    uint8_t *bm;
+    if (blk == 0 || blk >= superblock.s_blocks_count) return;
+    ata_read_sectors(g_block_bitmap * (bs / 512), bs / 512, block_buffer);
+    bm = (uint8_t *)block_buffer;
+    bm[blk / 8] &= (uint8_t)~(1u << (blk % 8));
+    ata_write_sectors(g_block_bitmap * (bs / 512), bs / 512, block_buffer);
+    /* TODO: superblock.s_free_blocks_count++  —— ext2 卫生轮补 */
+}
+
+/* ================= ext2_free_inode —— inode bitmap 清 0 (bit i-1 = inode i) ================= */
+static void ext2_free_inode(uint32_t ino) {
+    uint32_t bs = get_block_size();
+    uint8_t *bm;
+    uint32_t idx;
+    if (ino == 0) return;
+    idx = ino - 1;   /* ★ off-by-one 与 alloc_inode 一致 */
+    ata_read_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
+    bm = (uint8_t *)block_buffer;
+    bm[idx / 8] &= (uint8_t)~(1u << (idx % 8));
+    ata_write_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
+    /* TODO: superblock.s_free_inodes_count++ */
+}
+
+/* ================= ext2_unlink —— dirent 删 → links-- → free ================= */
+int ext2_unlink(uint32_t parent_ino, const char *name) {
+    uint32_t ino;
+    ext2_inode_t inode;
+    int r;
+
+    ino = ext2_lookup_in_dir(parent_ino, name);
+    if (ino == 0) return -2;   /* -ENOENT */
+
+    ext2_read_inode(ino, &inode);
+    if ((inode.i_mode & 0xF000) == 0x4000) return -21;   /* -EISDIR */
+
+    /* 1. 先删 dirent —— 顺序很重要（先父目录干净，再 free inode） */
+    r = ext2_remove_dir_entry(parent_ino, name);
+    if (r < 0) return r;
+
+    /* 2. links_count-- */
+    if (inode.i_links_count > 0) inode.i_links_count--;
+
+    /* 3. links==0 → free blocks + free inode */
+    if (inode.i_links_count == 0) {
+        for (int i = 0; i < 12; i++) {
+            if (inode.i_block[i]) {
+                ext2_free_block(inode.i_block[i]);
+                inode.i_block[i] = 0;
+            }
+        }
+        inode.i_block[12] = 0;
+        inode.i_block[13] = 0;
+        inode.i_block[14] = 0;
+        inode.i_size = 0;
+        inode.i_blocks = 0;
+        ext2_free_inode(ino);
+    }
+
+    ext2_write_inode(ino, &inode);
+    return 0;
+}

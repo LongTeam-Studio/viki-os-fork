@@ -34,6 +34,8 @@ int ext2_create_file(const char *name, const char *content);
 int ext2_write_file(uint32_t ino, uint32_t offset, const void *buf, uint32_t len);
 void ext2_truncate(uint32_t ino);
 int ext2_create_file_at(uint32_t parent_ino, const char *name, uint32_t mode);
+uint32_t ext2_lookup_in_dir(uint32_t parent_ino, const char *name);
+int ext2_unlink(uint32_t parent_ino, const char *name);
 int ext2_create_dir(const char *name);
 uint32_t ext2_get_inode_by_name(const char *name);
 void ext2_cat(uint32_t inode_num);
