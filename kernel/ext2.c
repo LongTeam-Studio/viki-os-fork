@@ -1012,3 +1012,176 @@ int ext2_unlink(uint32_t parent_ino, const char *name) {
     ext2_write_inode(ino, &inode);
     return 0;
 }
+
+
+/* ================= ext2_create_dir_at —— parent-parameterized mkdir ================= */
+int ext2_create_dir_at(uint32_t parent_ino, const char *name, uint32_t mode) {
+    uint32_t bs = get_block_size();
+    ext2_inode_t parent_inode;
+    ext2_inode_t new_inode;
+    uint32_t dir_block;
+    uint8_t *ptr;
+    uint32_t offset = 0;
+    ext2_dir_entry_t *entry;
+    uint32_t last_offset = 0;
+    ext2_dir_entry_t *last_entry;
+    uint32_t name_len = 0;
+    uint32_t new_ino, new_blk;
+    uint32_t actual_len, remain_len, last_min_len;
+    uint32_t i;
+
+    while (name[name_len]) name_len++;
+    if (name_len == 0 || name_len > 254) return -1;
+
+    ext2_read_inode(parent_ino, &parent_inode);
+    if ((parent_inode.i_mode & 0xF000) != 0x4000) return -20;   /* -ENOTDIR */
+    dir_block = parent_inode.i_block[0];
+    if (dir_block == 0) return -1;
+
+    ata_read_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    ptr = (uint8_t *)block_buffer;
+    while (offset < parent_inode.i_size) {
+        entry = (ext2_dir_entry_t *)(ptr + offset);
+        if (entry->rec_len == 0) break;
+        /* ★ 已存在检查（ext2_create_dir 漏了这个）*/
+        if (entry->inode != 0 && entry->name_len == name_len) {
+            uint32_t match = 1;
+            for (i = 0; i < name_len; i++)
+                if (entry->name[i] != name[i]) { match = 0; break; }
+            if (match) return -17;   /* -EEXIST */
+        }
+        last_offset = offset;
+        offset += entry->rec_len;
+    }
+    last_entry = (ext2_dir_entry_t *)(ptr + last_offset);
+
+    actual_len = 8 + name_len;
+    if (actual_len % 4) actual_len += 4 - (actual_len % 4);
+    last_min_len = 8 + last_entry->name_len;
+    if (last_min_len % 4) last_min_len += 4 - (last_min_len % 4);
+    if (last_entry->rec_len < last_min_len + actual_len) {
+        vga_printf("EXT2: no space for dir '%s' (need %u, have %u)\n",
+                   name, last_min_len + actual_len, last_entry->rec_len);
+        return -1;
+    }
+    remain_len = last_entry->rec_len - last_min_len;
+
+    new_ino = ext2_alloc_inode();
+    if (new_ino == 0) { vga_printf("No free inode.\n"); return -1; }
+    new_blk = ext2_alloc_block();
+    if (new_blk == 0) { vga_printf("No free block.\n"); return -1; }
+
+    /* 新目录块的 dirent: . 和 .. */
+    mem_zero(block_buffer, bs);
+    entry = (ext2_dir_entry_t *)block_buffer;
+    entry->inode = new_ino;
+    entry->rec_len = 12;
+    entry->name_len = 1;
+    entry->file_type = 2;
+    entry->name[0] = '.';
+
+    entry = (ext2_dir_entry_t *)((uint8_t *)block_buffer + 12);
+    entry->inode = parent_ino;   /* ★ .. 指向 parent_ino（不是硬编码 2） */
+    entry->rec_len = bs - 12;
+    entry->name_len = 2;
+    entry->file_type = 2;
+    entry->name[0] = '.';
+    entry->name[1] = '.';
+    ata_write_sectors(new_blk * (bs / 512), bs / 512, block_buffer);
+
+    mem_zero(&new_inode, sizeof(new_inode));
+    if (mode & 0777)
+        new_inode.i_mode = 0x4000 | (mode & 0777);
+    else
+        new_inode.i_mode = 0x41ED;   /* 默认 0755 */
+    new_inode.i_size = bs;
+    new_inode.i_links_count = 2;   /* . 和 ..
+                                      新目录刚建,links=2 */
+    new_inode.i_block[0] = new_blk;
+    ext2_write_inode(new_ino, &new_inode);
+
+    /* ★ 父 links_count++（新目录的 .. 引用父 —— 原 create_dir 漏了）*/
+    parent_inode.i_links_count++;
+    ext2_write_inode(parent_ino, &parent_inode);
+
+    /* 父 dirent 插 name → new_ino */
+    ata_read_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    ptr = (uint8_t *)block_buffer;
+    last_entry = (ext2_dir_entry_t *)(ptr + last_offset);
+    last_entry->rec_len = last_min_len;
+    entry = (ext2_dir_entry_t *)(ptr + last_offset + last_min_len);
+    entry->inode = new_ino;
+    entry->rec_len = remain_len;
+    entry->name_len = name_len;
+    entry->file_type = 2;
+    for (i = 0; i < name_len; i++) entry->name[i] = name[i];
+    entry->name[name_len] = 0;
+    ata_write_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+
+    vga_printf("EXT2: created dir '%s' (inode %u, block %u, parent %u)\n",
+               name, new_ino, new_blk, parent_ino);
+    return 0;
+}
+
+
+/* ================= ext2_rmdir —— 删空目录 ================= */
+int ext2_rmdir(uint32_t parent_ino, const char *name) {
+    uint32_t bs = get_block_size();
+    uint32_t ino, dir_block;
+    ext2_inode_t dir_inode, parent_inode;
+    uint8_t *ptr;
+    uint32_t offset = 0;
+    ext2_dir_entry_t *entry;
+    uint32_t name_len = 0;
+    uint32_t i;
+    int is_empty = 1;
+
+    while (name[name_len]) name_len++;
+    if (name_len == 0 || name_len > 254) return -1;
+
+    ino = ext2_lookup_in_dir(parent_ino, name);
+    if (ino == 0) return -2;
+
+    ext2_read_inode(ino, &dir_inode);
+    if ((dir_inode.i_mode & 0xF000) != 0x4000) return -20;
+
+    /* 空目录检查:只允许 . 和 .. */
+    dir_block = dir_inode.i_block[0];
+    if (dir_block == 0) return -1;
+    ata_read_sectors(dir_block * (bs / 512), bs / 512, block_buffer);
+    ptr = (uint8_t *)block_buffer;
+    while (offset < dir_inode.i_size) {
+        entry = (ext2_dir_entry_t *)(ptr + offset);
+        if (entry->rec_len == 0) break;
+        if (entry->inode != 0) {
+            int is_dot    = (entry->name_len == 1 && entry->name[0] == '.');
+            int is_dotdot = (entry->name_len == 2 && entry->name[0] == '.' && entry->name[1] == '.');
+            if (!is_dot && !is_dotdot) { is_empty = 0; break; }
+        }
+        offset += entry->rec_len;
+    }
+    if (!is_empty) return -39;   /* -ENOTEMPTY */
+
+    int r = ext2_remove_dir_entry(parent_ino, name);
+    if (r < 0) return r;
+
+    for (i = 0; i < 12; i++) {
+        if (dir_inode.i_block[i]) {
+            ext2_free_block(dir_inode.i_block[i]);
+            dir_inode.i_block[i] = 0;
+        }
+    }
+    dir_inode.i_size = 0;
+    dir_inode.i_blocks = 0;
+    dir_inode.i_links_count = 0;
+    ext2_write_inode(ino, &dir_inode);
+    ext2_free_inode(ino);
+
+    /* parent links_count-- */
+    ext2_read_inode(parent_ino, &parent_inode);
+    if (parent_inode.i_links_count > 0) parent_inode.i_links_count--;
+    ext2_write_inode(parent_ino, &parent_inode);
+
+    vga_printf("EXT2: rmdir '%s' (inode %u)\n", name, ino);
+    return 0;
+}

@@ -30,3 +30,4 @@ state
 # prebuilt — disk rebuild materials（放行 *.elf 等通配）
 !prebuilt/
 !prebuilt/**
+build/

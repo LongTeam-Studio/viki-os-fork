@@ -122,7 +122,9 @@ void syscall_handler(struct pt_regs *regs) {
             char *const *argv = (char *const *)regs->ecx;
             char *const *envp = (char *const *)regs->edx;
             uint32_t eip, esp;
+            kprintf("[execve-in] '%s'\n", filename ? filename : "?");
             int r = do_execve(filename, argv, envp, &eip, &esp);
+            kprintf("[execve] r=%d\n", r);
             if (r < 0) { regs->eax = (uint32_t)r; break; }
             {
                 /* DIAG: 打印 execve 成功后设置的 eip/useresp + 那里字节 */
@@ -337,6 +339,39 @@ case 300: { /* fstatat64 */
         }
 
 
+        case 39: {  /* mkdir(path, mode) */
+            const char *path = (const char *)regs->ebx;
+            int mode = (int)regs->ecx;
+            uint32_t pino = 0;
+            char name[64];
+            int r = _resolve_parent_name(path, &pino, name, 64);
+            if (r < 0) { regs->eax = (uint32_t)r; break; }
+            extern int ext2_create_dir_at(uint32_t, const char *, uint32_t);
+            regs->eax = (uint32_t)ext2_create_dir_at(pino, name, (uint32_t)(mode & 0777));
+            break;
+        }
+        case 40: {  /* rmdir(path) */
+            const char *path = (const char *)regs->ebx;
+            uint32_t pino = 0;
+            char name[64];
+            int r = _resolve_parent_name(path, &pino, name, 64);
+            if (r < 0) { regs->eax = (uint32_t)r; break; }
+            extern int ext2_rmdir(uint32_t, const char *);
+            regs->eax = (uint32_t)ext2_rmdir(pino, name);
+            break;
+        }
+        case 296: {  /* mkdirat(dirfd, path, mode) */
+            const char *path = (const char *)regs->ecx;
+            int mode = (int)regs->edx;
+            uint32_t pino = 0;
+            char name[64];
+            int r = _resolve_parent_name(path, &pino, name, 64);
+            if (r < 0) { regs->eax = (uint32_t)r; break; }
+            extern int ext2_create_dir_at(uint32_t, const char *, uint32_t);
+            regs->eax = (uint32_t)ext2_create_dir_at(pino, name, (uint32_t)(mode & 0777));
+            break;
+        }
+
         case 10: {  /* unlink(pathname) —— rm 走这条 */
             const char *path = (const char *)regs->ebx;
             uint32_t pino = 0;
@@ -348,15 +383,20 @@ case 300: { /* fstatat64 */
             regs->eax = (uint32_t)u;
             break;
         }
-        case 301: {  /* unlinkat(dirfd, pathname, flags) —— glibc/busybox rm 实际走的 */
+        case 301: {  /* unlinkat(dirfd, pathname, flags) */
             const char *path = (const char *)regs->ecx;
+            int flags = (int)regs->edx;
             uint32_t pino = 0;
             char name[64];
             int r = _resolve_parent_name(path, &pino, name, 64);
             if (r < 0) { regs->eax = (uint32_t)r; break; }
-            extern int ext2_unlink(uint32_t, const char *);
-            int u = ext2_unlink(pino, name);
-            regs->eax = (uint32_t)u;
+            if (flags & 0x200) {   /* ★ AT_REMOVEDIR → rmdir */
+                extern int ext2_rmdir(uint32_t, const char *);
+                regs->eax = (uint32_t)ext2_rmdir(pino, name);
+            } else {
+                extern int ext2_unlink(uint32_t, const char *);
+                regs->eax = (uint32_t)ext2_unlink(pino, name);
+            }
             break;
         }
 
@@ -472,9 +512,12 @@ case 300: { /* fstatat64 */
             uint32_t flags = regs->esi;
             int      fd    = (int)regs->edi;
 
-            if (!(flags & 0x20)) { regs->eax = (uint32_t)-38; break; }   /* need MAP_ANONYMOUS */
-            if (fd != -1)        { regs->eax = (uint32_t)-22; break; }   /* EINVAL */
             if (len == 0)        { regs->eax = (uint32_t)-22; break; }
+            /* ★ 判断分支：MAP_ANON 或 MAP_PRIVATE+fd 都行 */
+            int is_anon = (flags & 0x20) ? 1 : 0;
+            int is_file = (!is_anon && (flags & 0x02) && fd >= 0) ? 1 : 0;
+            if (!is_anon && !is_file) { regs->eax = (uint32_t)-38; break; }
+            if (is_anon && fd != -1 && fd != -2) { regs->eax = (uint32_t)-22; break; }
 
             /* 诊断 + 上限 —— 防止 pmm 被吃光 */
             serial_putc('m'); serial_putc('=');
@@ -491,25 +534,55 @@ case 300: { /* fstatat64 */
 
             /* mmap bump allocator: 512MB 起，避开 ELF (80MB)、栈 (240MB)、brk (256MB) */
             static uint32_t mmap_next = 0x20000000u;
-            uint32_t vaddr = addr;
-            if (!(flags & 0x10) || addr == 0) {   /* not MAP_FIXED or addr=0 */
+            uint32_t vaddr;
+            if ((flags & 0x10) && addr != 0) {   /* MAP_FIXED with valid addr */
+                vaddr = addr;
+            } else {
                 vaddr = mmap_next;
                 mmap_next += total;
                 if (mmap_next >= 0xB0000000u) { regs->eax = (uint32_t)-12; break; }
             }
 
             int ok = 1;
+            /* file 分支：拿 vfs_file 的 ino 和 pgoff */
+            uint32_t _ino = 0, _pgoff = 0;
+            if (is_file) {
+                struct vfs_file *_f = current_process->fd_table[fd];
+                if (!_f) { regs->eax = (uint32_t)-9; break; }
+                _ino = _f->ino;
+                _pgoff = regs->ebp;   /* mmap2 第 6 参数 = pgoff（页单位） */
+            }
             for (uint32_t i = 0; i < pages; i++) {
                 void *phys = pmm_alloc_page();
                 if (!phys) { ok = 0; break; }
                 uint32_t va = vaddr + i * 4096u;
                 vmm_map_page(va, (uint32_t)phys, PAGE_PRESENT | PAGE_RW | PAGE_USER);
                 for (uint32_t j = 0; j < 4096u; j++) *(uint8_t *)(va + j) = 0;
+                if (is_file) {
+                    /* 从 ext2 读对应页数据 */
+                    extern int ext2_read_range(uint32_t, uint32_t, uint8_t *, uint32_t);
+                    ext2_read_range(_ino, (_pgoff + i) * 4096u, (uint8_t *)va, 4096u);
+                }
             }
             regs->eax = ok ? vaddr : (uint32_t)-12;
             break;
         }
 
+
+        case 240: {  /* futex — stub：单线程不需要真等 */
+            regs->eax = 0;
+            break;
+        }
+        case 78: {  /* gettimeofday(tv, tz) — stub 返回 1970 */
+            uint32_t *tv = (uint32_t *)regs->ebx;
+            if (tv) { tv[0] = 0; tv[1] = 0; }
+            regs->eax = 0;
+            break;
+        }
+        case 85: {  /* readlink(path, buf, bufsiz) — stub EINVAL */
+            regs->eax = (uint32_t)-22;
+            break;
+        }
 
         case 224:   /* gettid */
             regs->eax = current_process->pid;
@@ -626,7 +699,7 @@ case 300: { /* fstatat64 */
             regs->eax = len;
             break;
         }
-        //case SYS_exit:
+        case 1:     /* exit(code) —— 老 SYS_exit，pietest/老程序走这条 */
         case 252: { /* exit_group */
             current_process->exit_code = (int)regs->ebx;
             current_process->state = 3;   /* TASK_ZOMBIE */
