@@ -8,7 +8,9 @@ typedef char* va_list;
 
 #define va_start(ap, last_arg) (ap = (va_list)((char*)&(last_arg) + sizeof(last_arg)))
 #define va_arg(ap, type) (*(type*)((ap += sizeof(type)) - sizeof(type)))
+#ifndef va_end
 #define va_end(ap) ((void)0)
+#endif
 
 /*
  * 定义VGA文本缓冲区的虚拟地址
