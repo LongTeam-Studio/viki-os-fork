@@ -569,6 +569,27 @@ case 300: { /* fstatat64 */
         }
 
 
+        case 320: {  /* utimensat(dirfd, path, times, flags) */
+            const char *path = (const char *)regs->ecx;
+            uint32_t ino = vfs_lookup_path(path);
+            if (ino == 0) { regs->eax = (uint32_t)-2; break; }   /* -ENOENT → touch 会走 O_CREAT */
+            regs->eax = 0;
+            break;
+        }
+        case 271: {  /* utimes(path, times) */
+            const char *path = (const char *)regs->ebx;
+            uint32_t ino = vfs_lookup_path(path);
+            if (ino == 0) { regs->eax = (uint32_t)-2; break; }
+            regs->eax = 0;
+            break;
+        }
+        case 299: {  /* futimesat(dirfd, path, times) */
+            const char *path = (const char *)regs->ecx;
+            uint32_t ino = vfs_lookup_path(path);
+            if (ino == 0) { regs->eax = (uint32_t)-2; break; }
+            regs->eax = 0;
+            break;
+        }
         case 240: {  /* futex — stub：单线程不需要真等 */
             regs->eax = 0;
             break;
