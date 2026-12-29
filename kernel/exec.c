@@ -1,3 +1,5 @@
+#include "../include/vga.h"
+#include "../include/elf.h"
 /* kernel/exec.c —— execve 泛化版
  *  - 任意 ELF 都能加载
  *  - unmap 当前用户页（保留栈区）
@@ -36,15 +38,22 @@ static void unmap_user_pages(void) {
     __asm__ volatile("mov %%cr3, %%eax\n\tmov %%eax, %%cr3" ::: "eax", "memory");
 }
 
-static int load_elf_new(uint32_t ino, uint32_t *out_entry,
-                        uint32_t *out_phdr_vaddr, uint16_t *out_phnum,
-                        uint32_t *out_brk_end) {
+/* ★ Load ld.so (PT_INTERP interpreter).
+ *    - does NOT unmap_user_pages (main program already loaded)
+ *    - maps at 0x40000000 (i386 conventional ld.so base)
+ *    - does NOT apply R_386_RELATIVE (ld.so self-relocating; double-apply = bug)
+ */
+static int load_ld_so(const char *ld_path, uint32_t *out_entry, uint32_t *out_base) {
+    uint32_t ld_ino = vfs_lookup_path(ld_path);
+    if (ld_ino == 0) return -2;   /* -ENOENT */
+
     uint8_t hdr[64];
-    if (ext2_read_range(ino, 0, hdr, 64) < 0) return -5;
-    if (hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F')
-        return -8;
-    if (*(uint16_t *)(hdr + 16) != 2) return -8;    /* ET_EXEC only */
-    if (*(uint16_t *)(hdr + 18) != 3) return -8;    /* EM_386 only */
+    if (ext2_read_range(ld_ino, 0, hdr, 64) < 0) return -5;
+    if (hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F') return -8;
+
+    uint16_t e_type = *(uint16_t *)(hdr + 16);
+    if (e_type != 2 && e_type != 3) return -8;
+    if (*(uint16_t *)(hdr + 18) != 3) return -8;
 
     uint32_t entry   = *(uint32_t *)(hdr + 24);
     uint32_t phoff   = *(uint32_t *)(hdr + 28);
@@ -52,25 +61,38 @@ static int load_elf_new(uint32_t ino, uint32_t *out_entry,
     uint16_t phnum   = *(uint16_t *)(hdr + 44);
     if (phentsz != 32) return -8;
 
-    unmap_user_pages();
-
-    uint32_t phdr_vaddr = 0;
     uint8_t ph[32];
+    uint32_t base = 0;
+
+    /* ET_DYN: map at 0x40000000 */
+    if (e_type == 3) {
+        uint32_t min_vaddr = 0xFFFFFFFFu;
+        for (int i = 0; i < phnum; i++) {
+            if (ext2_read_range(ld_ino, phoff + i * 32, ph, 32) < 0) return -5;
+            if (*(uint32_t *)(ph + 0) == 1) {
+                uint32_t p_vaddr = *(uint32_t *)(ph + 8);
+                uint32_t p_memsz = *(uint32_t *)(ph + 20);
+                if (p_memsz > 0 && p_vaddr < min_vaddr) min_vaddr = p_vaddr;
+            }
+        }
+        if (min_vaddr == 0xFFFFFFFFu) return -8;
+        base = 0x40000000u - (min_vaddr & 0xFFFFF000u);
+    }
+
+    /* map PT_LOAD (no unmap) */
     for (int i = 0; i < phnum; i++) {
-        if (ext2_read_range(ino, phoff + i * 32, ph, 32) < 0) return -5;
+        if (ext2_read_range(ld_ino, phoff + i * 32, ph, 32) < 0) return -5;
         uint32_t p_type   = *(uint32_t *)(ph + 0);
         uint32_t p_offset = *(uint32_t *)(ph + 4);
         uint32_t p_vaddr  = *(uint32_t *)(ph + 8);
         uint32_t p_filesz = *(uint32_t *)(ph + 16);
         uint32_t p_memsz  = *(uint32_t *)(ph + 20);
+        if (p_type != 1 || p_memsz == 0) continue;
 
-        if (p_type == 6) { phdr_vaddr = p_vaddr; continue; }   /* PT_PHDR */
-        if (p_type != 1 || p_memsz == 0) continue;             /* PT_LOAD */
-
+        uint32_t vaddr_real = p_vaddr + base;
+        uint32_t va_start = vaddr_real & ~0xFFFu;
+        uint32_t va_end   = (vaddr_real + p_memsz + 0xFFFu) & ~0xFFFu;
         uint32_t pg_flags = PAGE_PRESENT | PAGE_USER | PAGE_RW;
-
-        uint32_t va_start = p_vaddr & ~0xFFFu;
-        uint32_t va_end   = (p_vaddr + p_memsz + 0xFFFu) & ~0xFFFu;
 
         for (uint32_t va = va_start; va < va_end; va += 4096) {
             void *phys = pmm_alloc_page();
@@ -79,30 +101,174 @@ static int load_elf_new(uint32_t ino, uint32_t *out_entry,
             for (int k = 0; k < 4096; k++) pp[k] = 0;
             vmm_map_page(va, (uint32_t)phys, pg_flags);
 
-            uint32_t read_lo = (va > p_vaddr) ? va : p_vaddr;
-            uint32_t read_hi_f = p_vaddr + p_filesz;
+            uint32_t read_lo   = (va > vaddr_real) ? va : vaddr_real;
+            uint32_t read_hi_f = vaddr_real + p_filesz;
+            uint32_t read_hi   = ((va + 4096) < read_hi_f) ? (va + 4096) : read_hi_f;
+            if (read_lo < read_hi) {
+                uint32_t len  = read_hi - read_lo;
+                uint32_t foff = p_offset + (read_lo - vaddr_real);
+                ext2_read_range(ld_ino, foff, (uint8_t *)read_lo, len);
+            }
+        }
+    }
+
+    *out_entry = entry + base;
+    *out_base  = base;
+    return 0;
+}
+
+static int load_elf_new(uint32_t ino, uint32_t *out_entry,
+                        uint32_t *out_ld_base, uint32_t *out_ld_entry,
+                        uint32_t *out_phdr_vaddr, uint16_t *out_phnum,
+                        uint32_t *out_brk_end) {
+    uint8_t hdr[64];
+    if (ext2_read_range(ino, 0, hdr, 64) < 0) return -5;
+    if (hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F')
+        return -8;
+
+    uint16_t e_type = *(uint16_t *)(hdr + 16);
+    int is_dyn = (e_type == 3);    /* ET_DYN = 3 */
+    if (e_type != 2 && e_type != 3) return -8;    /* ET_EXEC or ET_DYN */
+    if (*(uint16_t *)(hdr + 18) != 3) return -8;    /* EM_386 only */
+
+    uint32_t entry   = *(uint32_t *)(hdr + 24);
+    uint32_t phoff   = *(uint32_t *)(hdr + 28);
+    uint16_t phentsz = *(uint16_t *)(hdr + 42);
+    uint16_t phnum   = *(uint16_t *)(hdr + 44);
+    if (phentsz != 32) return -8;
+
+    uint32_t base = 0;
+    uint8_t ph[32];
+
+    /* ★ ET_DYN: base 由 min PT_LOAD vaddr 决定 —— 复用 elf.c 的规则 */
+    if (is_dyn) {
+        uint32_t min_vaddr = 0xFFFFFFFFu;
+        for (int i = 0; i < phnum; i++) {
+            if (ext2_read_range(ino, phoff + i * 32, ph, 32) < 0) return -5;
+            uint32_t p_type  = *(uint32_t *)(ph + 0);
+            uint32_t p_vaddr = *(uint32_t *)(ph + 8);
+            uint32_t p_memsz = *(uint32_t *)(ph + 20);
+            if (p_type == 1 && p_memsz > 0) {
+                if (p_vaddr < min_vaddr) min_vaddr = p_vaddr;
+            }
+        }
+        if (min_vaddr == 0xFFFFFFFFu || min_vaddr >= 0x08048000u) return -8;
+        base = 0x08048000u - (min_vaddr & 0xFFFFF000u);
+    }
+
+
+    unmap_user_pages();
+
+    uint32_t phdr_vaddr = 0;
+    for (int i = 0; i < phnum; i++) {
+        if (ext2_read_range(ino, phoff + i * 32, ph, 32) < 0) return -5;
+        uint32_t p_type   = *(uint32_t *)(ph + 0);
+        uint32_t p_offset = *(uint32_t *)(ph + 4);
+        uint32_t p_vaddr  = *(uint32_t *)(ph + 8);
+        uint32_t p_filesz = *(uint32_t *)(ph + 16);
+        uint32_t p_memsz  = *(uint32_t *)(ph + 20);
+
+        if (p_type == 6) { phdr_vaddr = p_vaddr + base; continue; }   /* PT_PHDR */
+        if (p_type != 1 || p_memsz == 0) continue;                    /* PT_LOAD */
+
+        uint32_t vaddr_real = p_vaddr + base;
+        uint32_t pg_flags = PAGE_PRESENT | PAGE_USER | PAGE_RW;
+
+        uint32_t va_start = vaddr_real & ~0xFFFu;
+        uint32_t va_end   = (vaddr_real + p_memsz + 0xFFFu) & ~0xFFFu;
+
+        for (uint32_t va = va_start; va < va_end; va += 4096) {
+            void *phys = pmm_alloc_page();
+            if (!phys) return -12;
+            uint8_t *pp = (uint8_t *)phys;
+            for (int k = 0; k < 4096; k++) pp[k] = 0;
+            vmm_map_page(va, (uint32_t)phys, pg_flags);
+
+            uint32_t read_lo = (va > vaddr_real) ? va : vaddr_real;
+            uint32_t read_hi_f = vaddr_real + p_filesz;
             uint32_t read_hi = ((va + 4096) < read_hi_f) ? (va + 4096) : read_hi_f;
             if (read_lo < read_hi) {
                 uint32_t len  = read_hi - read_lo;
-                uint32_t foff = p_offset + (read_lo - p_vaddr);
+                uint32_t foff = p_offset + (read_lo - vaddr_real);
                 ext2_read_range(ino, foff, (uint8_t *)read_lo, len);
             }
         }
     }
 
-    if (!phdr_vaddr) {   /* 从第一 PT_LOAD 推 */
+    if (!phdr_vaddr) {
         for (int i = 0; i < phnum; i++) {
             if (ext2_read_range(ino, phoff + i * 32, ph, 32) < 0) break;
             if (*(uint32_t *)(ph + 0) == 1) {
                 uint32_t p_offset = *(uint32_t *)(ph + 4);
                 uint32_t p_vaddr  = *(uint32_t *)(ph + 8);
-                phdr_vaddr = p_vaddr + (phoff - p_offset);
+                phdr_vaddr = p_vaddr + base + (phoff - p_offset);
                 break;
             }
         }
     }
 
-    /* ★ brk_end = max(va_end) over PT_LOADs */
+    /* ★ Detect PT_INTERP and load interpreter if present */
+    uint32_t ld_base = 0, ld_entry = 0;
+    {
+        uint32_t pt_interp_off = 0, pt_interp_size = 0;
+        for (int i = 0; i < phnum; i++) {
+            if (ext2_read_range(ino, phoff + i * 32, ph, 32) < 0) break;
+            if (*(uint32_t *)(ph + 0) == 3) {
+                pt_interp_off = *(uint32_t *)(ph + 4);
+                pt_interp_size = *(uint32_t *)(ph + 16);
+                break;
+            }
+        }
+        if (pt_interp_off && pt_interp_size && pt_interp_size < 256) {
+            char ld_path[256];
+            if (ext2_read_range(ino, pt_interp_off, ld_path, pt_interp_size) >= 0) {
+                ld_path[pt_interp_size] = 0;
+                int r2 = load_ld_so(ld_path, &ld_entry, &ld_base);
+                if (r2 < 0) return r2;
+            }
+        }
+    }
+
+    /* ★ Static PIE: R_386_RELATIVE (only when NO PT_INTERP — ld.so handles it) */
+    if (is_dyn && !ld_base) {
+        uint32_t dyn_va = 0, dyn_size = 0;
+        for (int i = 0; i < phnum; i++) {
+            if (ext2_read_range(ino, phoff + i * 32, ph, 32) < 0) return -5;
+            if (*(uint32_t *)(ph + 0) == 2) {   /* PT_DYNAMIC */
+                uint32_t p_vaddr = *(uint32_t *)(ph + 8);
+                uint32_t p_memsz = *(uint32_t *)(ph + 20);
+                dyn_va = p_vaddr + base;
+                dyn_size = p_memsz;
+                break;
+            }
+        }
+        if (dyn_va && dyn_size >= sizeof(elf32_dyn_t)) {
+            elf32_dyn_t *dyn = (elf32_dyn_t *)dyn_va;
+            uint32_t n = dyn_size / sizeof(elf32_dyn_t);
+            uint32_t dt_rel = 0, dt_relsz = 0;
+            int has_needed = 0;
+            for (uint32_t i = 0; i < n; i++) {
+                if (dyn[i].d_tag == DT_NULL) break;
+                if (dyn[i].d_tag == DT_NEEDED) has_needed = 1;
+                else if (dyn[i].d_tag == DT_REL)   dt_rel   = dyn[i].d_val;
+                else if (dyn[i].d_tag == DT_RELSZ) dt_relsz = dyn[i].d_val;
+            }
+            if (has_needed) return -8;
+            if (dt_rel && dt_relsz >= sizeof(elf32_rel_t)) {
+                uint32_t cnt = dt_relsz / sizeof(elf32_rel_t);
+                elf32_rel_t *rels = (elf32_rel_t *)(base + dt_rel);
+                for (uint32_t i = 0; i < cnt; i++) {
+                    uint32_t type = rels[i].r_info & 0xFFu;
+                    if (type == R_386_RELATIVE) {
+                        uint32_t *loc = (uint32_t *)(base + rels[i].r_offset);
+                        *loc += base;
+                    }
+                }
+            }
+        }
+    }
+
+    /* ★ brk_end = max(va_end) over PT_LOADs (含 base) */
     {
         uint32_t _be = 0;
         for (int i = 0; i < phnum; i++) {
@@ -110,15 +276,21 @@ static int load_elf_new(uint32_t ino, uint32_t *out_entry,
             if (*(uint32_t *)(ph + 0) != 1) continue;
             uint32_t p_vaddr  = *(uint32_t *)(ph + 8);
             uint32_t p_memsz  = *(uint32_t *)(ph + 20);
-            uint32_t va_end   = (p_vaddr + p_memsz + 0xFFFu) & ~0xFFFu;
+            uint32_t va_end   = (p_vaddr + base + p_memsz + 0xFFFu) & ~0xFFFu;
             if (va_end > _be) _be = va_end;
         }
         *out_brk_end = _be;
     }
 
-    *out_entry = entry;
+    *out_entry = entry + base;
+    *out_ld_base = ld_base;
+    *out_ld_entry = ld_entry;
     *out_phdr_vaddr = phdr_vaddr;
     *out_phnum = phnum;
+    vga_printf("[len] OK ino=%u type=%s base=0x%x entry=0x%x\n", ino, is_dyn ? "DYN" : "EXEC", base, entry + base);
+    if (ld_base) {
+        vga_printf("[ld] ld_base=0x%x ld_entry=0x%x\n", ld_base, ld_entry);
+    }
     return 0;
 }
 
@@ -203,6 +375,7 @@ int do_execve(const char *filename, char *const *u_argv, char *const *u_envp,
     uint16_t phnum;
     uint32_t brk_end = 0;
     int r;
+    uint32_t ld_base = 0, ld_entry = 0;   /* ★ PT_INTERP outputs */
 
     /* ★ 缓存命中 —— 当前 PD 已是同 inode ELF，跳过 2.3MB 读盘 */
     if (0 && current_process && current_process->exe_ino == ino) {
@@ -211,7 +384,7 @@ int do_execve(const char *filename, char *const *u_argv, char *const *u_envp,
             serial_putc('c'); serial_putc('a'); serial_putc('c'); serial_putc('h'); serial_putc('e'); serial_putc(' ');
         }
     } else {
-        r = load_elf_new(ino, &entry, &phdr_vaddr, &phnum, &brk_end);
+        r = load_elf_new(ino, &entry, &ld_base, &ld_entry, &phdr_vaddr, &phnum, &brk_end);
         if (r == 0 && current_process) current_process->exe_ino = ino;
     }
     if (r < 0) return r;
@@ -277,7 +450,7 @@ int do_execve(const char *filename, char *const *u_argv, char *const *u_envp,
     PUSH32(rand_addr); PUSH32(25);      /* AT_RANDOM */
     PUSH32(100); PUSH32(17);            /* AT_CLKTCK */
     PUSH32(0); PUSH32(8);               /* AT_FLAGS */
-    PUSH32(0); PUSH32(7);               /* AT_BASE */
+    PUSH32(ld_base); PUSH32(7);         /* AT_BASE (ld.so base if PT_INTERP) */
     PUSH32(0); PUSH32(32);              /* AT_SYSINFO */
     PUSH32(0);  PUSH32(0);              /* AT_NULL */
     PUSH32(0);  PUSH32(23);             /* AT_SECURE */
@@ -300,7 +473,7 @@ int do_execve(const char *filename, char *const *u_argv, char *const *u_envp,
 
     #undef PUSH32
 
-    *out_eip = entry;
+    *out_eip = (ld_entry) ? ld_entry : entry;   /* ★ jump to ld.so if interp */
     *out_esp = s;
     return 0;
 }
