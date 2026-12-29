@@ -14,6 +14,63 @@ static void mem_zero(void *dst, uint32_t n) {
     while (n--) *d++ = 0;
 }
 
+/* ★ forward decls for later use */
+static void ext2_update_free_counts(int delta_blocks, int delta_inodes);
+static uint32_t get_block_size(void);
+static void ext2_free_block(uint32_t blk);
+static void ext2_free_inode(uint32_t ino);
+
+/* ================= ext2_update_free_counts —— 更新 superblock + GDT 计数 =================
+ * delta_blocks / delta_inodes 可正可负 —— 正=释放，负=分配
+ */
+static void ext2_update_free_counts(int delta_blocks, int delta_inodes) {
+    uint32_t bs = get_block_size();
+    uint8_t *gdt;
+
+    if (delta_blocks || delta_inodes) {
+        /* ---- superblock: read-modify-write，只改 2 个字段 ---- */
+        ata_read_sectors(2, 2, block_buffer);
+        {
+            ext2_superblock_t *sb_disk = (ext2_superblock_t *)block_buffer;
+            if (delta_blocks > 0) {
+                sb_disk->s_free_blocks_count += (uint32_t)delta_blocks;
+                superblock.s_free_blocks_count += (uint32_t)delta_blocks;
+            } else if (delta_blocks < 0) {
+                uint32_t d = (uint32_t)(-delta_blocks);
+                if (sb_disk->s_free_blocks_count >= d) {
+                    sb_disk->s_free_blocks_count -= d;
+                    superblock.s_free_blocks_count -= d;
+                }
+            }
+            if (delta_inodes > 0) {
+                sb_disk->s_free_inodes_count += (uint32_t)delta_inodes;
+                superblock.s_free_inodes_count += (uint32_t)delta_inodes;
+            } else if (delta_inodes < 0) {
+                uint32_t d = (uint32_t)(-delta_inodes);
+                if (sb_disk->s_free_inodes_count >= d) {
+                    sb_disk->s_free_inodes_count -= d;
+                    superblock.s_free_inodes_count -= d;
+                }
+            }
+        }
+        ata_write_sectors(2, 2, block_buffer);
+
+        /* ---- GDT group 0: bg_free_blocks_count @+12, bg_free_inodes_count @+14 ---- */
+        {
+            uint32_t gdt_sector = (superblock.s_first_data_block + 1) * (bs / 512);
+            ata_read_sectors(gdt_sector, 1, block_buffer);
+            gdt = (uint8_t *)block_buffer;
+            uint16_t *fb = (uint16_t *)(gdt + 12);
+            uint16_t *fi = (uint16_t *)(gdt + 14);
+            if (delta_blocks > 0 && *fb + delta_blocks <= 65535) *fb += (uint16_t)delta_blocks;
+            else if (delta_blocks < 0 && *fb >= (uint16_t)(-delta_blocks)) *fb -= (uint16_t)(-delta_blocks);
+            if (delta_inodes > 0 && *fi + delta_inodes <= 65535) *fi += (uint16_t)delta_inodes;
+            else if (delta_inodes < 0 && *fi >= (uint16_t)(-delta_inodes)) *fi -= (uint16_t)(-delta_inodes);
+            ata_write_sectors(gdt_sector, 1, block_buffer);
+        }
+    }
+}
+
 static uint32_t get_block_size(void) {
     return 1024u << superblock.s_log_block_size;
 }
@@ -69,6 +126,7 @@ static uint32_t ext2_alloc_block(void) {
         if (!(bm[byte_i] & (1u << bit_i))) {
             bm[byte_i] |= (1u << bit_i);
             ata_write_sectors(g_block_bitmap * (bs / 512), bs / 512, block_buffer);
+            ext2_update_free_counts(-1, 0);   /* ★ 计数 -1 */
             return i;
         }
     }
@@ -89,6 +147,7 @@ static uint32_t ext2_alloc_inode(void) {
         if (!(bm[byte_i] & (1u << bit_i))) {
             bm[byte_i] |= (1u << bit_i);
             ata_write_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
+            ext2_update_free_counts(0, -1);   /* ★ 计数 -1 */
             return i;
         }
     }
@@ -785,15 +844,21 @@ void ext2_truncate(uint32_t ino) {
     ext2_read_inode(ino, &inode);
     if ((inode.i_mode & 0xF000) != 0x8000) return;
 
-    /* 清 i_block[] */
-    for (int i = 0; i < 12; i++) inode.i_block[i] = 0;
+    /* ★ free 直接 block（i_block[0..11]）+ 清 i_block[] */
+    for (int i = 0; i < 12; i++) {
+        if (inode.i_block[i]) {
+            ext2_free_block(inode.i_block[i]);   /* 内部会 update_free_counts(+1, 0) */
+            inode.i_block[i] = 0;
+        }
+    }
+    /* 间接块（i_block[12/13/14]）—— 我们的文件小，暂未用过；
+       若将来有，要额外 free 间接块本身 + 其指向的数据块 */
     inode.i_block[12] = 0;
     inode.i_block[13] = 0;
     inode.i_block[14] = 0;
     inode.i_size = 0;
     inode.i_blocks = 0;
     ext2_write_inode(ino, &inode);
-    /* ★ TODO: 真正 free 旧的 data blocks —— 现在丢着，e2fsck 会 complain */
 }
 
 
@@ -892,7 +957,7 @@ static void ext2_free_block(uint32_t blk) {
     bm = (uint8_t *)block_buffer;
     bm[blk / 8] &= (uint8_t)~(1u << (blk % 8));
     ata_write_sectors(g_block_bitmap * (bs / 512), bs / 512, block_buffer);
-    /* TODO: superblock.s_free_blocks_count++  —— ext2 卫生轮补 */
+    ext2_update_free_counts(+1, 0);   /* ★ 计数 +1 */
 }
 
 /* ================= ext2_free_inode —— inode bitmap 清 0 (bit i-1 = inode i) ================= */
@@ -906,7 +971,7 @@ static void ext2_free_inode(uint32_t ino) {
     bm = (uint8_t *)block_buffer;
     bm[idx / 8] &= (uint8_t)~(1u << (idx % 8));
     ata_write_sectors(g_inode_bitmap * (bs / 512), bs / 512, block_buffer);
-    /* TODO: superblock.s_free_inodes_count++ */
+    ext2_update_free_counts(0, +1);   /* ★ 计数 +1 */
 }
 
 /* ================= ext2_unlink —— dirent 删 → links-- → free ================= */
