@@ -416,11 +416,14 @@ int vfs_getdents64(struct vfs_file *f, void *buf, uint32_t count) {
             {"sched",   LOGFS_INO_SCHED},
             {"fr",      LOGFS_INO_FR},
             {"unknown", LOGFS_INO_UNK},
+            {"vfs",     LOGFS_INO_VFS},
+            {"mm",      LOGFS_INO_MM},
+            {"exec",    LOGFS_INO_EXEC},
         };
         uint8_t *out = (uint8_t *)buf;
         uint32_t written = 0;
         uint32_t idx = f->offset;
-        while (idx < 4 && written + 24 <= count) {
+        while (idx < 7 && written + 24 <= count) {
             const char *name = entries[idx].name;
             uint32_t nlen = 0;
             while (name[nlen]) nlen++;
