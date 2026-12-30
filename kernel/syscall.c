@@ -966,10 +966,10 @@ case 300: { /* fstatat64 */
         case SYS_uname: {
             struct { char sysname[65]; char nodename[65]; char release[65]; char version[65]; char machine[65]; char domainname[65]; } *u = (void *)regs->ebx;
             if (!u) { regs->eax = (uint32_t)-14; break; }
-            strcpy(u->sysname,   "Linux");
-            strcpy(u->nodename,  "viki");
-            strcpy(u->release,   "0.1");
-            strcpy(u->version,   "#1");
+            strcpy(u->sysname,   "Linux");       /* 保持兼容 busybox/glibc */
+            strcpy(u->nodename,  "VIKI-OS");
+            strcpy(u->release,   "0.3");
+            strcpy(u->version,   "#1 VIK");
             strcpy(u->machine,   "i686");
             strcpy(u->domainname, "(none)");
             regs->eax = 0;
