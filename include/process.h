@@ -31,6 +31,13 @@ typedef struct process {
     uint32_t exe_ino;            /* ★ 当前 PD 里加载的 ELF inode */
     struct process *all_next;   /* ★ 所有进程链表 */
     uint64_t start_time;         /* ★ PIT tick, 进程创建时刻 */
+
+    /* ───── 信号系统 (B phase) ───── */
+    uint32_t sig_pending;        /* 待处理信号 bitmap: bit(nr) = pending */
+    uint32_t sig_mask;           /* 屏蔽位 bitmap */
+    uint32_t sig_handlers[32];   /* 每个 sig 的 handler; 0=SIG_DFL, 1=SIG_IGN */
+    uint32_t sig_flags[32];      /* SA_* flags (SA_RESTART/SA_SIGINFO/...) */
+    uint32_t sig_restorer[32];   /* sa_restorer（trampoline 地址） */
 } process_t;
 
 void process_init(void);
