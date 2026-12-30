@@ -653,22 +653,46 @@ case 300: { /* fstatat64 */
             regs->eax = current_process->pid;
             break;
 
-        case 174: { /* rt_sigaction(sig, act, oact, sigsetsize) */
+        case 174: { /* rt_sigaction(sig, act, oact, sigsetsize) — 真实现 */
+            int sig = (int)regs->ebx;
+            uint32_t *act  = (uint32_t *)regs->ecx;
             uint32_t *oact = (uint32_t *)regs->edx;
+            if (sig < 1 || sig >= 32) { regs->eax = (uint32_t)-22; break; }
+
+            /* i386 kernel layout (__ARCH_HAS_SA_RESTORER):
+               handler, flags, restorer, mask[8] = 20 bytes */
             if (oact) {
-                oact[0] = 0;  /* handler = SIG_DFL */
-                oact[1] = 0;  /* flags */
-                oact[2] = 0;  /* restorer */
-                oact[3] = 0;  /* mask[0] */
-                oact[4] = 0;  /* mask[1] */
+                oact[0] = current_process->sig_handlers[sig];
+                oact[1] = current_process->sig_flags[sig];
+                oact[2] = current_process->sig_restorer[sig];
+                oact[3] = 0;
+                oact[4] = 0;
+            }
+            if (act) {
+                current_process->sig_handlers[sig] = act[0];
+                current_process->sig_flags[sig]    = act[1];
+                current_process->sig_restorer[sig] = act[2];
             }
             regs->eax = 0;
             break;
         }
 
-        case 175: { /* rt_sigprocmask(how, set, oldset, sigsetsize) */
+        case 175: { /* rt_sigprocmask(how, set, oldset, sigsetsize) — 真实现 */
+            int how = (int)regs->ebx;
+            uint32_t *set = (uint32_t *)regs->ecx;
             uint32_t *old = (uint32_t *)regs->edx;
-            if (old) { old[0] = 0; old[1] = 0; }
+
+            if (old) {
+                old[0] = current_process->sig_mask;
+                old[1] = 0;
+            }
+            if (set) {
+                uint32_t m = set[0];
+                if      (how == 0) current_process->sig_mask |=  m;   /* SIG_BLOCK */
+                else if (how == 1) current_process->sig_mask &= ~m;   /* SIG_UNBLOCK */
+                else if (how == 2) current_process->sig_mask  =  m;   /* SIG_SETMASK */
+                else { regs->eax = (uint32_t)-22; break; }
+            }
             regs->eax = 0;
             break;
         }
