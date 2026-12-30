@@ -57,6 +57,35 @@ process_t *find_process_by_pid(uint32_t pid) {
     for (process_t *p = all_procs_head; p; p = p->all_next) {
         if (p->pid == pid) return p;
     }
+
+/* ================== do_kill — 信号发送 ==================
+ *  B3: 只设 sig_pending, 不投递 (B4 timer tick 负责)
+ *  pid > 0:  单进程
+ *  pid == 0: 广播所有 (简化—无真 pgrp)
+ *  pid == -1: 广播除 init (保护 PID 1)
+ *  sig == 0: 存在性检查
+ */
+int do_kill(int pid, int sig) {
+    if (sig < 0 || sig >= 32) return -22;
+
+    if (pid > 0) {
+        process_t *t = find_process_by_pid((uint32_t)pid);
+        if (!t) return -3;
+        if (sig > 0) t->sig_pending |= (1u << sig);
+        return 0;
+    }
+
+    if (pid == 0 || pid == -1) {
+        for (process_t *p = all_procs_head; p; p = p->all_next) {
+            if (pid == -1 && p->pid == 1) continue;
+            if (sig > 0) p->sig_pending |= (1u << sig);
+        }
+        return 0;
+    }
+
+    return -22;
+}
+
     return 0;
 }
 static uint32_t next_pid = 1;

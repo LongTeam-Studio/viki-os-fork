@@ -52,6 +52,7 @@ process_t *find_process_by_pid(uint32_t pid);
 
 struct pt_regs;
 int do_fork(struct pt_regs *regs);
+int do_kill(int pid, int sig);
 int do_wait4(int target_pid, int *wstatus);
 void process_mark_zombie(void);
 

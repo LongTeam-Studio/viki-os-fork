@@ -800,10 +800,10 @@ case 300: { /* fstatat64 */
         }
         case 221:  /* fcntl64(fd, cmd, arg) —— F_DUPFD / F_DUPFD_CLOEXEC */
             /* (falls through to case 55) */
-        case 37: {  /* kill(pid, sig) — stub fake success */
-            (void)regs->ebx;
-            (void)regs->ecx;
-            regs->eax = 0;
+        case 37: {  /* kill(pid, sig) — 真实现 */
+            int _pid = (int)regs->ebx;
+            int _sig = (int)regs->ecx;
+            regs->eax = (uint32_t)do_kill(_pid, _sig);
             break;
         }
         case 47:   /* getpgrp */
