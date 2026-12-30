@@ -535,9 +535,17 @@ static int zero_write(struct vfs_node *n, const void *buf, uint32_t off, uint32_
 }
 static const struct vfs_ops dev_zero_ops = { zero_read, zero_write };
 
+/* Forward declares — console ops defined later in this file */
+static int console_read_op(struct vfs_node *n, void *buf, uint32_t off, uint32_t len);
+static int console_write_op(struct vfs_node *n, const void *buf, uint32_t off, uint32_t len);
+
 void vfs_virtual_init(void) {
+    /* /dev/tty — currently aliases console (single-tty system).
+     * Same read/write as console; ioctl already handles TCGETS/TIOCGWINSZ. */
+    static const struct vfs_ops dev_tty_ops = { console_read_op, console_write_op };
     vfs_register("/dev/null", &dev_null_ops, 0);
     vfs_register("/dev/zero", &dev_zero_ops, 0);
+    vfs_register("/dev/tty",  &dev_tty_ops,  0);
 }
 
 

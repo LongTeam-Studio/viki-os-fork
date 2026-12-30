@@ -78,6 +78,9 @@ static int _resolve_parent_name(const char *path,
     return 0;
 }
 
+static int g_fg_pgrp = 1;   /* foreground pgrp tracked by TIOCSPGRP */
+
+
 void syscall_handler(struct pt_regs *regs) {
     uint32_t nr = regs->eax;
 
@@ -773,6 +776,33 @@ case 300: { /* fstatat64 */
         }
         case 221:  /* fcntl64(fd, cmd, arg) —— F_DUPFD / F_DUPFD_CLOEXEC */
             /* (falls through to case 55) */
+        case 37: {  /* kill(pid, sig) — stub fake success */
+            (void)regs->ebx;
+            (void)regs->ecx;
+            regs->eax = 0;
+            break;
+        }
+        case 47:   /* getpgrp */
+        case 132:  /* getpgid */
+        case 147:  /* getsid */
+            regs->eax = (uint32_t)g_fg_pgrp;
+            break;
+        case 109:  /* setpgid(pid, pgid) — 更新状态 */
+            if (regs->ebx == 0 || regs->ebx == (uint32_t)(current_process ? current_process->pid : 1)) {
+                /* pid=0 or pid=my_pid → 设我自己 */
+                g_fg_pgrp = (regs->ecx == 0) ? 
+                    (current_process ? (int)current_process->pid : 1) : (int)regs->ecx;
+            }
+            regs->eax = 0;
+            break;
+        case 65:   /* setpgrp — 等价 setpgid(0,0) */
+            g_fg_pgrp = current_process ? (int)current_process->pid : 1;
+            regs->eax = (uint32_t)g_fg_pgrp;
+            break;
+        case 66:   /* setsid — 新 session,自己成 leader */
+            g_fg_pgrp = current_process ? (int)current_process->pid : 1;
+            regs->eax = (uint32_t)g_fg_pgrp;
+            break;
         case 55: { /* fcntl */
             int fd  = (int)regs->ebx;
             int cmd = (int)regs->ecx;
@@ -919,6 +949,13 @@ case 300: { /* fstatat64 */
                 struct { uint16_t row, col, xpix, ypix; } *ws = (void *)arg;
                 if (!ws) { regs->eax = (uint32_t)-14; break; }
                 ws->row = 25; ws->col = 80; ws->xpix = 0; ws->ypix = 0;
+                regs->eax = 0;
+            } else if (req == 0x540F) {   /* TIOCGPGRP — 前台 pgrp (读) */
+                if (!arg) { regs->eax = (uint32_t)-14; break; }
+                *(int *)arg = g_fg_pgrp;
+                regs->eax = 0;
+            } else if (req == 0x5410) {   /* TIOCSPGRP — 前台 pgrp (写) */
+                if (arg) g_fg_pgrp = *(int *)arg;
                 regs->eax = 0;
             } else {
                 regs->eax = (uint32_t)-25;
