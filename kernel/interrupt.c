@@ -1,4 +1,5 @@
 #include "../include/interrupt.h"
+#include "../include/klog.h"
 #include "../include/idt.h"
 #include "../include/port.h"
 #include "../include/vga.h"
@@ -83,6 +84,52 @@ static void register_interrupt_handler(uint8_t n, void *handler) {
  * 通用中断处理函数，所有中断都汇到这里
  * 设计思路: 采用Linux统一中断框架，无论什么中断都先保存上下文，然后走统一分发
  */
+
+/* ================== B4: signal delivery ==================
+ * Called from interrupt_handler after timer tick, before schedule().
+ * Only delivers to user-mode (cs & 3 != 0).
+ * sigframe (84 bytes) pushed on user stack; handler EIP set.
+ * Handler return → sa_restorer → sigreturn(119) restores pt_regs.
+ */
+void deliver_signals(struct pt_regs *regs) {
+    if (!current_process) return;
+    if ((regs->cs & 3) == 0) return;  /* kernel-mode — skip */
+
+    uint32_t pending = current_process->sig_pending & ~current_process->sig_mask;
+    if (!pending) return;
+
+    int sig = __builtin_ctz(pending);
+    current_process->sig_pending &= ~(1u << sig);
+
+    uint32_t handler = current_process->sig_handlers[sig];
+    klog_printf(&klog_sched, "[sig] deliver pid=%u sig=%d handler=0x%x uesp=0x%x cs=0x%x ds=0x%x\n",
+                current_process->pid, sig, handler, regs->useresp, regs->cs, regs->ds);
+    if (handler == 1) return;   /* SIG_IGN */
+
+    if (handler == 0) {
+        /* SIG_DFL — B4 conservative: ignore all.
+         * B4.5 will implement kill-process for SIGINT/SIGTERM/SIGKILL. */
+        return;
+    }
+
+    /* user handler — push sigframe on user stack */
+    uint32_t useresp = regs->useresp;
+    if (useresp < 0x1000) return;
+    uint32_t new_esp = useresp - (uint32_t)sizeof(struct vik_sigframe);
+    if (new_esp < 0x1000) return;   /* stack overflow — bail */
+
+    struct vik_sigframe *sf = (struct vik_sigframe *)new_esp;
+    uint32_t restorer = current_process->sig_restorer[sig];
+    if (restorer == 0) return;      /* no restorer → cannot return; skip */
+    sf->pretcode = restorer;
+    sf->signo    = (uint32_t)sig;
+    sf->saved    = *regs;
+
+    regs->useresp = new_esp;
+    regs->eip     = handler;
+    regs->eflags &= ~0x100u;        /* clear TF (trap flag) */
+}
+
 void interrupt_handler(struct pt_regs *regs) {
     /* 如果是异常，打印异常信息 */
     if (regs->int_no < 32) {
@@ -180,6 +227,7 @@ void interrupt_handler(struct pt_regs *regs) {
         pic_send_eoi(regs->int_no - IRQ0);
         if (regs->int_no == IRQ0) {
             timer_handler();
+            deliver_signals(regs);
             schedule();
         }
     }

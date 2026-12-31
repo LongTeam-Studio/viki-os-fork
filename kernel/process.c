@@ -58,6 +58,11 @@ process_t *find_process_by_pid(uint32_t pid) {
         if (p->pid == pid) return p;
     }
 
+
+
+    return 0;
+}
+
 /* ================== do_kill — 信号发送 ==================
  *  B3: 只设 sig_pending, 不投递 (B4 timer tick 负责)
  *  pid > 0:  单进程
@@ -66,6 +71,11 @@ process_t *find_process_by_pid(uint32_t pid) {
  *  sig == 0: 存在性检查
  */
 int do_kill(int pid, int sig) {
+    {
+        extern process_t *current_process;
+        klog_printf(&klog_sched, "[kill] from=%u to=%d sig=%d\n",
+                    current_process ? current_process->pid : 0, pid, sig);
+    }
     if (sig < 0 || sig >= 32) return -22;
 
     if (pid > 0) {
@@ -75,18 +85,26 @@ int do_kill(int pid, int sig) {
         return 0;
     }
 
-    if (pid == 0 || pid == -1) {
+    if (pid == 0) {
+        /* ★ 简化: pid=0 = "当前进程组" → 只发 current_process 自己
+         * ash jc init 的 kill(0, SIGTTOU) 本意是给自己进程组
+         * 之前广播给所有进程 → init 也收到 SIGTTOU → wait4 一直 EINTR 循环
+         */
+        if (current_process && sig > 0)
+            current_process->sig_pending |= (1u << sig);
+        return 0;
+    }
+
+    if (pid == -1) {
+        /* 广播所有除 init */
         for (process_t *p = all_procs_head; p; p = p->all_next) {
-            if (pid == -1 && p->pid == 1) continue;
+            if (p->pid == 1) continue;
             if (sig > 0) p->sig_pending |= (1u << sig);
         }
         return 0;
     }
 
     return -22;
-}
-
-    return 0;
 }
 static uint32_t next_pid = 1;
 

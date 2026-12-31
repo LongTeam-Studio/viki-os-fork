@@ -560,7 +560,25 @@ static int console_write_op(struct vfs_node *n, const void *buf, uint32_t off, u
 }
 static int console_read_op(struct vfs_node *n, void *buf, uint32_t off, uint32_t len) {
     (void)n; (void)off; (void)len;
+    extern process_t *current_process;
     while (1) {
+        /* ★ B4+B6: 只有 user handler(>1) 的 sig 才 EINTR
+         * 排除 job-control sigs (17-22): ash jc init 的 SIGTTOU 不 EINTR
+         */
+        if (current_process) {
+            uint32_t pend = current_process->sig_pending & ~current_process->sig_mask;
+            if (pend) {
+                uint32_t jc_sigs = (1u<<17)|(1u<<18)|(1u<<19)|(1u<<20)|(1u<<21)|(1u<<22);
+                uint32_t user_pend = pend & ~jc_sigs;
+                for (int s = 1; s < 32; s++) {
+                    if ((user_pend & (1u << s)) && current_process->sig_handlers[s] > 1) {
+                        klog_printf(&klog_sched, "[sig] EINTR read pid=%u sig=%d handler=0x%x\n",
+                                    current_process->pid, s, current_process->sig_handlers[s]);
+                        return -4;   /* EINTR */
+                    }
+                }
+            }
+        }
         int c = keyboard_getchar();
         if (c >= 0) { ((char *)buf)[0] = (char)c; return 1; }
         __asm__ volatile("sti; hlt; cli");

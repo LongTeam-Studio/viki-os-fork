@@ -160,7 +160,8 @@ void syscall_handler(struct pt_regs *regs) {
         }
 
         case 64:   /* getppid */
-            regs->eax = 1;
+            regs->eax = (current_process && current_process->parent)
+                        ? current_process->parent->pid : 0;
             break;
 
         case SYS_brk: {
@@ -653,14 +654,41 @@ case 300: { /* fstatat64 */
             regs->eax = current_process->pid;
             break;
 
+        case 173:  /* rt_sigreturn — glibc i386 __restore_rt uses 173 */
+        case 119: {  /* sigreturn — restore pt_regs from sigframe */
+            if (!current_process) { regs->eax = (uint32_t)-1; break; }
+            uint32_t useresp = regs->useresp;
+            if (useresp < 8) { regs->eax = (uint32_t)-1; break; }
+
+            /* ★ 实测: handler 返回 + restorer 后 useresp = new_esp + 8
+             *   (glibc handler ret 多弹 4 字节) → sigframe = useresp - 8
+             *   之前写成 -4 → saved 读偏 4 字节 (eip→cs, uesp→ss, ds→int_no=0x80) */
+            struct vik_sigframe *sf = (struct vik_sigframe *)(useresp - 8);
+            pt_regs saved = sf->saved;
+            klog_printf(&klog_sched, "[sigreturn] before: eip=0x%x uesp=0x%x ds=0x%x; saved: eip=0x%x uesp=0x%x ds=0x%x\n",
+                        regs->eip, regs->useresp, regs->ds,
+                        saved.eip, saved.useresp, saved.ds);
+            *regs = saved;
+            klog_printf(&klog_sched, "[sigreturn] after: eip=0x%x uesp=0x%x ds=0x%x\n",
+                        regs->eip, regs->useresp, regs->ds);
+            /* *regs = saved restores eip/useresp/eflags/eax/etc.
+             * int_no/err_code are overwritten — but iret doesn't use them. */
+            break;
+        }
+
         case 174: { /* rt_sigaction(sig, act, oact, sigsetsize) — 真实现 */
             int sig = (int)regs->ebx;
             uint32_t *act  = (uint32_t *)regs->ecx;
             uint32_t *oact = (uint32_t *)regs->edx;
             if (sig < 1 || sig >= 32) { regs->eax = (uint32_t)-22; break; }
 
-            /* i386 kernel layout (__ARCH_HAS_SA_RESTORER):
-               handler, flags, restorer, mask[8] = 20 bytes */
+            /* i386 kernel_sigaction ABI (glibc i386 传给 kernel 就是这个):
+             *   sa_handler  @ 0   → act[0]
+             *   sa_flags    @ 4   → act[1]   (glibc 会给 | SA_RESTORER)
+             *   sa_restorer @ 8   → act[2]   (glibc 填 &__restore_rt)
+             *   sa_mask     @ 12  → act[3], act[4]  (sigset_t = 8B)
+             *   Total 20 bytes.
+             */
             if (oact) {
                 oact[0] = current_process->sig_handlers[sig];
                 oact[1] = current_process->sig_flags[sig];
@@ -798,8 +826,11 @@ case 300: { /* fstatat64 */
             schedule();
             break;                        /* ★ 删 while(1) hlt —— 让 RESTORE_ALL iret 到下一个 */
         }
-        case 221:  /* fcntl64(fd, cmd, arg) —— F_DUPFD / F_DUPFD_CLOEXEC */
-            /* (falls through to case 55) */
+        case 24:   /* getuid */
+        case 49:   /* geteuid */
+        case 50:   /* getegid */
+            regs->eax = 0;
+            break;
         case 37: {  /* kill(pid, sig) — 真实现 */
             int _pid = (int)regs->ebx;
             int _sig = (int)regs->ecx;
@@ -819,6 +850,13 @@ case 300: { /* fstatat64 */
             }
             regs->eax = 0;
             break;
+        case 57:   /* setpgid(pid, pgid) — i386 老号 (glibc i386 用这个) */
+            if (regs->ebx == 0 || regs->ebx == (uint32_t)(current_process ? current_process->pid : 1)) {
+                g_fg_pgrp = (regs->ecx == 0) ?
+                    (current_process ? (int)current_process->pid : 1) : (int)regs->ecx;
+            }
+            regs->eax = 0;
+            break;
         case 65:   /* setpgrp — 等价 setpgid(0,0) */
             g_fg_pgrp = current_process ? (int)current_process->pid : 1;
             regs->eax = (uint32_t)g_fg_pgrp;
@@ -827,6 +865,7 @@ case 300: { /* fstatat64 */
             g_fg_pgrp = current_process ? (int)current_process->pid : 1;
             regs->eax = (uint32_t)g_fg_pgrp;
             break;
+        case 221:  /* fcntl64(fd, cmd, arg) — falls through to case 55 */
         case 55: { /* fcntl */
             int fd  = (int)regs->ebx;
             int cmd = (int)regs->ecx;
@@ -834,7 +873,12 @@ case 300: { /* fstatat64 */
             if (fd < 0 || fd >= VFS_MAX_FD) { regs->eax = (uint32_t)-9; break; }
             struct vfs_file *f = current_process->fd_table[fd];
             if (!f) { regs->eax = (uint32_t)-9; break; }
-            if (cmd == 0 || cmd == 1030) {   /* F_DUPFD / F_DUPFD_CLOEXEC */
+            if (cmd == 3) {  /* F_GETFL — return fd's open flags */
+                regs->eax = f->flags;
+            } else if (cmd == 4) {  /* F_SETFL */
+                f->flags = (uint32_t)arg;
+                regs->eax = 0;
+            } else if (cmd == 0 || cmd == 1030) {   /* F_DUPFD / F_DUPFD_CLOEXEC */
                 int lo = arg < VFS_FD_FIRST ? VFS_FD_FIRST : arg;
                 int got = -1;
                 for (int i = lo; i < VFS_MAX_FD; i++) {
@@ -1038,7 +1082,7 @@ case 300: { /* fstatat64 */
             break;
         }
         case SYS_getpid:
-            regs->eax = 1;
+            regs->eax = current_process ? current_process->pid : 1;
             break;
         case SYS_ls:
            ext2_list_root();  /* 直接调用咱们刚才写好的打印目录函数 */
@@ -1055,6 +1099,11 @@ case 300: { /* fstatat64 */
     klog_printf(&klog_unk, "[syscall] unknown nr=%u\n", nr);
             regs->eax = (uint32_t)-38;   /* -ENOSYS */
             break;
+    }
+
+    /* ★ B4+B6: iret 前投递信号 (regs->cs from int 0x80 is user cs) */
+    if (regs && (regs->cs & 3) != 0) {
+        deliver_signals(regs);
     }
 }
 

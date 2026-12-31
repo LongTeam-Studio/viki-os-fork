@@ -18,8 +18,16 @@ typedef struct pt_regs
   uint32_t eip, cs, eflags, useresp, ss;           /* Pushed by the processor automatically. */
 } __attribute__((packed)) pt_regs;
 
+/* B4 — 信号栈帧: handler 返回 → restorer → sigreturn → 恢复 */
+struct vik_sigframe {
+    uint32_t pretcode;   /* sa_restorer: handler ret 跳这里 */
+    uint32_t signo;      /* signal number (arg 1 to handler) */
+    pt_regs  saved;      /* full pt_regs snapshot for sigreturn */
+} __attribute__((packed));
+
 /* 中断处理函数，由汇编调用 */
 void interrupt_handler(struct pt_regs *regs);
+void deliver_signals(struct pt_regs *regs);   /* B4+B6 — signal delivery */
 
 /* 中断向量表初始化 */
 void interrupt_init(void);
