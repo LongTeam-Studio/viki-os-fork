@@ -580,7 +580,29 @@ static int console_read_op(struct vfs_node *n, void *buf, uint32_t off, uint32_t
             }
         }
         int c = keyboard_getchar();
-        if (c >= 0) { ((char *)buf)[0] = (char)c; return 1; }
+        if (c >= 0) {
+            /* ★ B6b: tty ISIG —— Ctrl 字符转信号给前台 pgrp */
+            if (c == 0x03) {          /* Ctrl-C → SIGINT(2) */
+                extern int g_fg_pgrp;
+                extern int do_kill(int, int);
+                klog_printf(&klog_sched, "[tty] ^C → SIGINT to pgrp=%d\n", g_fg_pgrp);
+                do_kill(g_fg_pgrp, 2);
+                continue;
+            }
+            if (c == 0x1A) {          /* Ctrl-Z → SIGTSTP(20) */
+                extern int g_fg_pgrp;
+                extern int do_kill(int, int);
+                do_kill(g_fg_pgrp, 20);
+                continue;
+            }
+            if (c == 0x1C) {          /* Ctrl-\\ → SIGQUIT(3) */
+                extern int g_fg_pgrp;
+                extern int do_kill(int, int);
+                do_kill(g_fg_pgrp, 3);
+                continue;
+            }
+            ((char *)buf)[0] = (char)c; return 1;
+        }
         __asm__ volatile("sti; hlt; cli");
     }
 }

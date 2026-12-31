@@ -78,7 +78,7 @@ static int _resolve_parent_name(const char *path,
     return 0;
 }
 
-static int g_fg_pgrp = 1;   /* foreground pgrp tracked by TIOCSPGRP */
+int g_fg_pgrp = 1;   /* foreground pgrp tracked by TIOCSPGRP — exposed for tty (B6b) */
 
 
 void syscall_handler(struct pt_regs *regs) {
