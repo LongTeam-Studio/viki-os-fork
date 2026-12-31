@@ -568,7 +568,7 @@ static int console_read_op(struct vfs_node *n, void *buf, uint32_t off, uint32_t
         if (current_process) {
             uint32_t pend = current_process->sig_pending & ~current_process->sig_mask;
             if (pend) {
-                uint32_t jc_sigs = (1u<<17)|(1u<<18)|(1u<<19)|(1u<<20)|(1u<<21)|(1u<<22);
+                uint32_t jc_sigs = (1u<<18)|(1u<<19)|(1u<<20)|(1u<<21)|(1u<<22);  /* B7: 去掉 17 — SIGCHLD 要能 EINTR */
                 uint32_t user_pend = pend & ~jc_sigs;
                 for (int s = 1; s < 32; s++) {
                     if ((user_pend & (1u << s)) && current_process->sig_handlers[s] > 1) {

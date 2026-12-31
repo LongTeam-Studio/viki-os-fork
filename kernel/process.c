@@ -27,6 +27,16 @@ void process_mark_zombie(void) {
     serial_putc('\n');
 
     if (!current_process) return;
+
+    /* ★ B7: 给 parent 发 SIGCHLD(17) —— 通知子进程死了
+     *   sh 在 read 阻塞 → console_read EINTR → syscall_handler 投递 → SIGCHLD handler
+     *   ash 的 SIGCHLD handler (如果注册了) 或 SIG_IGN 或 SIG_DFL(ignore) */
+    if (current_process->parent) {
+        current_process->parent->sig_pending |= (1u << 17);
+        klog_printf(&klog_sched, "[sig] SIGCHLD → parent=%u (from child=%u)\n",
+                    current_process->parent->pid, current_process->pid);
+    }
+
     current_process->next = zombie_list;
     zombie_list = current_process;
 }
