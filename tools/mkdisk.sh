@@ -17,7 +17,9 @@ for d in bin sbin lib etc var usr; do
 done
 
 echo "[mkdisk] init + busybox..."
-debugfs -w -R "write $PRE/init.elf          /sbin/init"        "$IMG"
+# ★ SysV Init: /sbin/init 换成 busybox-static (静态，无 lib 依赖)
+# kernel.c 里 a0="init" → busybox 看 argv[0] basename "init" → 跑 init applet
+debugfs -w -R "write $PRE/busybox-static      /sbin/init"        "$IMG"
 debugfs -w -R "write $PRE/busybox-static    /bin/busybox"      "$IMG"
 debugfs -w -R "write $PRE/busybox-dynamic   /bin/busybox_dyn"  "$IMG"
 
@@ -32,6 +34,26 @@ for app in sh ls cat echo rm mkdir touch true false pwd sleep uname uptime \
            cp mv ln head tail grep sed awk find xargs wc sort uniq; do
     debugfs -w -R "ln /bin/busybox /bin/$app" "$IMG" 2>/dev/null || true
 done
+
+echo "[mkdisk] /etc/inittab + /etc/init.d/rcS..."
+_TMP_INITAB=$(mktemp)
+cat > "$_TMP_INITAB" <<'INITTAB'
+::sysinit:/etc/init.d/rcS
+::respawn:-/bin/sh
+INITTAB
+debugfs -w -R "write $_TMP_INITAB /etc/inittab" "$IMG"
+rm -f "$_TMP_INITAB"
+
+debugfs -w -R "mkdir /etc/init.d" "$IMG" 2>/dev/null || true
+_TMP_RCS=$(mktemp)
+cat > "$_TMP_RCS" <<'RCS'
+#!/bin/sh
+echo "VIKI-OS: rcS running"
+RCS
+debugfs -w -R "write $_TMP_RCS /etc/init.d/rcS" "$IMG"
+rm -f "$_TMP_RCS"
+
+debugfs -w -R "set_inode_field /etc/init.d/rcS mode 0100755" "$IMG" 2>/dev/null || true
 
 echo "[mkdisk] chmod 0755 on binaries..."
 debugfs -w -R "set_inode_field /bin/busybox    mode 0100755" "$IMG" 2>/dev/null || true

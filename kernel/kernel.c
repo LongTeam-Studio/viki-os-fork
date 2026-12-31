@@ -238,7 +238,7 @@ void kernel_main(unsigned int magic, unsigned int addr) {
     kprintf("Running in high-half kernel at 0xC0100000+\n");
     kprintf("System ready.\n");
     process_init();
-    process_create("idle", idle);
+    /* ★ SysV Init: idle 挪到 init 之后 — 让 init 拿 PID 1 (busybox init 检查 getpid()==1) */
     /* shell disabled for interactive ash test */
     /* process_create_user("shell", (void (*)(void))user_entry, 0x301000); */
     /* KMALLOC 测试 */
@@ -347,6 +347,8 @@ void kernel_main(unsigned int magic, unsigned int addr) {
                         if (esp) {
                             process_create_user("init", (void (*)(void))entry, esp);
                             kprintf("init: PID created (entry=0x%x esp=0x%x)\n", entry, esp);
+                            /* ★ SysV Init: idle 最后创建 — init 拿 PID 1, idle 拿最高 pid */
+                            process_create("idle", idle);
                         } else {
                             kprintf("init: stack failed\n");
                         }

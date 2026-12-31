@@ -91,6 +91,16 @@ void syscall_handler(struct pt_regs *regs) {
             regs->eax = (uint32_t)pid;
             break;
         }
+        case 190: {  /* vfork — busybox init 的 fork 路径
+                     * [SC] 190 → ENOSYS → "can't fork"
+                     * 简化实现: 同 do_fork — 子进程独立页表副本
+                     * (真 vfork 是共享父进程空间 + 父进程 suspend —
+                     *  但 busybox init 子进程立即 execve，所以 do_fork 语义够用)
+                     */
+            int pid = do_fork(regs);
+            regs->eax = (uint32_t)pid;
+            break;
+        }
         case 120: { /* clone(flags, stack, ptid, ctid, tls) —— 才读 flags */
             uint32_t flags = regs->ebx;
             uint32_t stack = regs->ecx;
