@@ -107,8 +107,33 @@ void deliver_signals(struct pt_regs *regs) {
     if (handler == 1) return;   /* SIG_IGN */
 
     if (handler == 0) {
-        /* SIG_DFL — B4 conservative: ignore all.
-         * B4.5 will implement kill-process for SIGINT/SIGTERM/SIGKILL. */
+        /* ★ B6c v2: SIG_DFL — 白名单制 (只杀明确的) — 安全优先
+         *
+         * 教训: 黑名单式 (ignore 17/18/23/28/19/20) 太宽 →
+         *   ash jc init 的 kill(0, SIGTTIN=21) 落到 else → 杀 → 死循环
+         *   Linux SIGTTIN/TTOU 的 DFL 是 "stop" 不是 kill — 我们没 TASK_STOPPED → ignore
+         *
+         * 白名单: INT(2) / QUIT(3) / ILL(4) / ABRT(6) / FPE(8) /
+         *         KILL(9) / SEGV(11) / PIPE(13) / ALRM(14) / TERM(15) → kill
+         * 其它 全部 ignore: CHLD(17) / CONT(18) / STOP(19) / TSTP(20) /
+         *                   TTIN(21) / TTOU(22) / URG(23) / WINCH(28) / USR1(10) / USR2(12) / ...
+         */
+        int should_kill = 0;
+        switch (sig) {
+            case 2:  case 3:  case 4:  case 6:  case 8:
+            case 9:  case 11: case 13: case 14: case 15:
+                should_kill = 1; break;
+            default:
+                should_kill = 0; break;
+        }
+        if (!should_kill) return;
+
+        extern void process_mark_zombie(void);
+        klog_printf(&klog_sched, "[sig] SIG_DFL kill pid=%u sig=%d\n",
+                    current_process->pid, sig);
+        current_process->exit_code = 128 + sig;
+        current_process->state = TASK_ZOMBIE;
+        process_mark_zombie();
         return;
     }
 
